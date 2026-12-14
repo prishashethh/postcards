@@ -3,6 +3,8 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const session = require('express-session');
+const { MongoStore } = require('connect-mongo');
+const path = require('path');
 const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const cors = require('cors');
@@ -14,8 +16,11 @@ const Pin = require('./models/Pin');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5500';
 const SERVER_URL = process.env.SERVER_URL || `http://localhost:${PORT}`;
+// The pages are served by this same server (see "Frontend" below), so by default
+// the client is this server. Set CLIENT_URL only when the pages are served from
+// somewhere else, e.g. Live Server on http://localhost:5500 during development.
+const CLIENT_URL = process.env.CLIENT_URL || SERVER_URL;
 
 // ─── Database ────────────────────────────────────────────────────────────
 mongoose
@@ -33,36 +38,90 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
+// Free up Cloudinary storage when photos stop being used. Called with the
+// URLs that just left a user's own data (removed from a trip, a deleted pin,
+// a replaced avatar). A photo is deleted only if it's in this app's folder on
+// our Cloudinary account and nothing in the database still points at it, so
+// copying someone else's photo URL into your trip and removing it can't
+// delete their photo.
+const CLOUD_PREFIX = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/image/upload/`;
+function cloudinaryPublicId(url) {
+  if (typeof url !== 'string' || !url.startsWith(CLOUD_PREFIX)) return null;
+  // .../image/upload/[transforms/][v123/]postcards/abc.jpg → postcards/abc
+  const m = url.slice(CLOUD_PREFIX.length).match(/(?:^|\/)(postcards\/[^?#]+?)(?:\.[a-z0-9]+)?(?:[?#].*)?$/i);
+  return m ? m[1] : null;
+}
+async function releasePhotos(urls) {
+  for (const url of new Set(urls)) {
+    const publicId = cloudinaryPublicId(url);
+    if (!publicId) continue;
+    try {
+      const stillUsed =
+        (await Pin.exists({ 'trips.photos': url })) || (await User.exists({ avatar: url }));
+      if (stillUsed) continue;
+      await cloudinary.uploader.destroy(publicId, { resource_type: 'image', invalidate: true });
+    } catch (err) {
+      console.error('cloudinary cleanup failed for', publicId, err.message);
+    }
+  }
+}
+const tripPhotos = (trips) => (trips || []).flatMap((t) => t.photos || []);
+
 // ─── Core middleware ─────────────────────────────────────────────────────
-// CORS must allow credentials so the session cookie is sent on fetch().
-// CORS origins are scheme+host only, so strip any path (e.g. github.io/postcards).
+// CORS is only needed when the pages come from another origin (Live Server in
+// development). It must allow credentials so the session cookie is sent on fetch().
 const IS_PROD = process.env.NODE_ENV === 'production';
 const CLIENT_ORIGIN = new URL(CLIENT_URL).origin;
-app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+const SERVER_ORIGIN = new URL(SERVER_URL).origin;
+if (CLIENT_ORIGIN !== SERVER_ORIGIN) {
+  app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+}
 app.use(express.json({ limit: '2mb' }));
 
 // Behind a proxy in production (e.g. Render/Heroku) this lets secure cookies work.
 app.set('trust proxy', 1);
+
+// Sessions live in MongoDB, so logins survive restarts, redeploys and the
+// free-tier host sleeping. Expired sessions are cleaned up automatically.
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+// Pages and API on one site (the normal setup, and localhost:5500 → :3000,
+// since ports don't count) can use a 'lax' cookie. Only a frontend on a
+// different site needs 'none', which browsers increasingly block.
+const CROSS_SITE =
+  new URL(CLIENT_URL).hostname !== new URL(SERVER_URL).hostname;
 
 app.use(
   session({
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
+    store: MongoStore.create({
+      mongoUrl: process.env.MONGODB_URI,
+      collectionName: 'sessions',
+      ttl: SESSION_TTL_SECONDS,
+      touchAfter: 24 * 60 * 60, // rewrite an unchanged session at most once a day
+    }),
     cookie: {
       httpOnly: true,
-      // localhost:5500 and localhost:3000 are "same-site" (ports are ignored),
-      // so 'lax' works locally. In production the frontend (github.io) and API
-      // (onrender.com) are different sites, which requires 'none' + secure (HTTPS).
-      sameSite: IS_PROD ? 'none' : 'lax',
+      sameSite: CROSS_SITE && IS_PROD ? 'none' : 'lax',
       secure: IS_PROD,
-      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
+      maxAge: SESSION_TTL_SECONDS * 1000,
     },
   })
 );
 
 app.use(passport.initialize());
 app.use(passport.session());
+
+// ─── Frontend ────────────────────────────────────────────────────────────
+// Serve the pages from this server so the app is one site (no third-party
+// cookies, no cross-origin setup). Only these files are served: never the
+// project folder itself, which holds server code and .env.
+const PAGES = ['index.html', 'postcards.html', 'profile.html', 'social.html'];
+app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+PAGES.forEach((page) => {
+  app.get('/' + page, (req, res) => res.sendFile(path.join(__dirname, page)));
+});
 
 // ─── Passport / Google OAuth ─────────────────────────────────────────────
 passport.serializeUser((user, done) => done(null, user.id));
@@ -153,8 +212,68 @@ function sanitizeUser(u) {
   };
 }
 
+// ─── Input cleaning ──────────────────────────────────────────────────────
+// Everything a user saves can be shown to other users, so the server only
+// keeps values of the expected type and size, and only safe URLs.
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const intIn = (v, min, max) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+};
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+// Images: https only (Cloudinary, Google avatars), or an inline raster image.
+const DATA_IMAGE = /^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/=]+$/i;
+function cleanImageUrl(v) {
+  if (typeof v !== 'string') return '';
+  v = v.trim();
+  if (!v) return '';
+  if (DATA_IMAGE.test(v)) return v;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && v.length <= 1000 ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+// Profile links: http(s) only, so no javascript: links. A bare
+// "instagram.com/you" gets https:// added.
+function cleanLinkUrl(v) {
+  if (typeof v !== 'string') return '';
+  v = v.trim();
+  if (!v) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(v)) v = 'https://' + v;
+  try {
+    const u = new URL(v);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && v.length <= 500 ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+const cleanList = (v, max, fn) => (Array.isArray(v) ? v.slice(0, max).map(fn) : []);
+
+function cleanTrip(t) {
+  t = t && typeof t === 'object' ? t : {};
+  return {
+    id: str(t.id, 64),
+    startDate: str(t.startDate, 32),
+    endDate: str(t.endDate, 32),
+    photos: cleanList(t.photos, 10, cleanImageUrl).filter(Boolean),
+    restaurants: str(t.restaurants, 2000),
+    attractions: str(t.attractions, 2000),
+    notes: str(t.notes, 4000),
+    postedAt: t.postedAt, // stampTrips decides the real value
+  };
+}
+
 function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// What other people may see of a user's profile: no email, no Google id.
+function publicUser(u) {
+  const { email, googleId, ...rest } = sanitizeUser(u);
+  return rest;
 }
 
 // Minimal public info for list views (followers/following, search).
@@ -162,7 +281,6 @@ function publicMini(u) {
   return {
     id: u.id,
     displayName: u.displayName,
-    email: u.email,
     avatar: u.avatar,
     profilePic: u.profilePic,
   };
@@ -189,13 +307,37 @@ app.put(
   '/api/me',
   ensureAuth,
   asyncH(async (req, res) => {
-    const allowed = ['displayName', 'bio', 'socials', 'avatar', 'top5', 'bucket'];
+    const b = req.body || {};
     const update = {};
-    for (const key of allowed) {
-      if (key in req.body) update[key] = req.body[key];
+    if ('displayName' in b) update.displayName = str(b.displayName, 80);
+    if ('bio' in b) update.bio = str(b.bio, 300);
+    if ('avatar' in b) update.avatar = cleanImageUrl(b.avatar);
+    if ('socials' in b) {
+      const so = b.socials && typeof b.socials === 'object' ? b.socials : {};
+      update.socials = {
+        instagram: cleanLinkUrl(so.instagram),
+        twitter: cleanLinkUrl(so.twitter),
+        linkedin: cleanLinkUrl(so.linkedin),
+      };
     }
+    if ('top5' in b) {
+      update.top5 = cleanList(b.top5, 5, (t) => ({
+        pinId: str(t && t.pinId, 64),
+        tripId: str(t && t.tripId, 64),
+        photoIndex: intIn(t && t.photoIndex, 0, 9),
+      }));
+    }
+    if ('bucket' in b) {
+      update.bucket = cleanList(b.bucket, 5, (x) => ({
+        city: str(x && x.city, 80),
+        country: str(x && x.country, 80),
+        why: str(x && x.why, 200),
+      }));
+    }
+    const oldAvatar = req.user.avatar;
     const user = await User.findByIdAndUpdate(req.user.id, update, { new: true });
     res.json(sanitizeUser(user));
+    if (oldAvatar && oldAvatar !== user.avatar) releasePhotos([oldAvatar]);
   })
 );
 
@@ -213,15 +355,15 @@ app.post(
   '/api/pins',
   ensureAuth,
   asyncH(async (req, res) => {
-    const { name, country, shadedAs, lat, lng, trips } = req.body;
+    const { name, country, shadedAs, lat, lng, trips } = req.body || {};
     const pin = await Pin.create({
       userId: req.user.id,
-      name,
-      country,
-      shadedAs,
-      lat,
-      lng,
-      trips: stampTrips(Array.isArray(trips) ? trips : []),
+      name: str(name, 120),
+      country: str(country, 120),
+      shadedAs: str(shadedAs, 120),
+      lat: num(lat),
+      lng: num(lng),
+      trips: stampTrips(cleanList(trips, 100, cleanTrip)),
     });
     res.status(201).json(pin);
   })
@@ -234,16 +376,19 @@ app.put(
     const pin = await Pin.findOne({ _id: req.params.id, userId: req.user.id });
     if (!pin) return res.status(404).json({ error: 'pin not found' });
 
-    const { name, country, shadedAs, lat, lng, trips } = req.body;
-    if (name !== undefined) pin.name = name;
-    if (country !== undefined) pin.country = country;
-    if (shadedAs !== undefined) pin.shadedAs = shadedAs;
-    if (lat !== undefined) pin.lat = lat;
-    if (lng !== undefined) pin.lng = lng;
-    if (trips !== undefined) pin.trips = stampTrips(trips, pin.trips);
+    const { name, country, shadedAs, lat, lng, trips } = req.body || {};
+    if (name !== undefined) pin.name = str(name, 120);
+    if (country !== undefined) pin.country = str(country, 120);
+    if (shadedAs !== undefined) pin.shadedAs = str(shadedAs, 120);
+    if (num(lat) !== undefined) pin.lat = lat;
+    if (num(lng) !== undefined) pin.lng = lng;
+    const before = tripPhotos(pin.trips);
+    if (trips !== undefined) pin.trips = stampTrips(cleanList(trips, 100, cleanTrip), pin.trips);
 
     await pin.save();
     res.json(pin);
+    const kept = new Set(tripPhotos(pin.trips));
+    releasePhotos(before.filter((u) => !kept.has(u)));
   })
 );
 
@@ -257,6 +402,7 @@ app.delete(
     });
     if (!removed) return res.status(404).json({ error: 'pin not found' });
     res.status(204).end();
+    releasePhotos(tripPhotos(removed.trips));
   })
 );
 
@@ -287,21 +433,21 @@ app.post(
 
 // ─── Social: search, public profiles, follow, feed ───────────────────────
 
-// Search other users by (partial) email.
+// Search other users by name. Emails are never searched or returned, so
+// nobody can list other people's addresses.
 app.get(
   '/api/users/search',
   ensureAuth,
   asyncH(async (req, res) => {
-    const q = (req.query.q || '').trim();
-    if (!q) return res.json([]);
+    const q = str(req.query.q, 60);
+    if (q.length < 2) return res.json([]);
     const rx = new RegExp(escapeRegex(q), 'i');
-    const users = await User.find({ email: rx, _id: { $ne: req.user.id } }).limit(20);
+    const users = await User.find({ displayName: rx, _id: { $ne: req.user.id } }).limit(20);
     const followingSet = new Set((req.user.following || []).map((id) => id.toString()));
     res.json(
       users.map((u) => ({
         id: u.id,
         displayName: u.displayName,
-        email: u.email,
         avatar: u.avatar,
         profilePic: u.profilePic,
         followersCount: (u.followers || []).length,
@@ -320,7 +466,7 @@ app.get(
     if (!u) return res.status(404).json({ error: 'user not found' });
     const isSelf = u.id === req.user.id;
     const isFollowing = (req.user.following || []).some((id) => id.toString() === u.id);
-    res.json({ ...sanitizeUser(u), isSelf, isFollowing });
+    res.json({ ...(isSelf ? sanitizeUser(u) : publicUser(u)), isSelf, isFollowing });
   })
 );
 
@@ -339,7 +485,7 @@ app.get(
   '/api/users/:id/followers',
   ensureAuth,
   asyncH(async (req, res) => {
-    const u = await User.findById(req.params.id).populate('followers', 'displayName email avatar profilePic');
+    const u = await User.findById(req.params.id).populate('followers', 'displayName avatar profilePic');
     if (!u) return res.status(404).json({ error: 'user not found' });
     res.json((u.followers || []).map(publicMini));
   })
@@ -350,7 +496,7 @@ app.get(
   '/api/users/:id/following',
   ensureAuth,
   asyncH(async (req, res) => {
-    const u = await User.findById(req.params.id).populate('following', 'displayName email avatar profilePic');
+    const u = await User.findById(req.params.id).populate('following', 'displayName avatar profilePic');
     if (!u) return res.status(404).json({ error: 'user not found' });
     res.json((u.following || []).map(publicMini));
   })
@@ -394,7 +540,7 @@ app.get(
 
     const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const authors = await User.find({ _id: { $in: following } }).select(
-      'displayName avatar profilePic email'
+      'displayName avatar profilePic'
     );
     const authorMap = {};
     authors.forEach((a) => { authorMap[a.id] = a; });

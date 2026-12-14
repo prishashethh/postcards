@@ -292,7 +292,7 @@
         <button class="modal-close" data-close>✕</button>
       </div>
       <div class="modal-body">
-        <input type="text" class="search-input" id="search-input" placeholder="search by email…" autocomplete="off" />
+        <input type="text" class="search-input" id="search-input" placeholder="search by name…" autocomplete="off" />
         <div id="search-results"></div>
       </div>
     </div>
@@ -309,12 +309,12 @@
   </div>
 
 <script>
-// Local dev talks to your own machine; the live site talks to the deployed server.
-// ↓ Replace with your Render URL after deploying the backend.
-const PROD_API = 'https://YOUR-APP.onrender.com';
-const API_BASE = ['localhost', '127.0.0.1'].includes(location.hostname)
+// The server that serves these pages is also the API, so calls are same-origin.
+// The one exception is local development with Live Server (another port),
+// which talks to the API on localhost:3000.
+const API_BASE = (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '3000')
   ? 'http://localhost:3000'
-  : PROD_API;
+  : '';
 
 async function apiFetch(path, opts = {}) {
   const res = await fetch(API_BASE + path, {
@@ -508,7 +508,7 @@ let searchTimer = null;
 
 function openSearch() {
   searchModal.classList.add('open');
-  searchResults.innerHTML = `<div class="search-hint">type an email above to find people.</div>`;
+  searchResults.innerHTML = `<div class="search-hint">type a name above to find people.</div>`;
   setTimeout(() => searchInput.focus(), 50);
 }
 function closeSearch() { searchModal.classList.remove('open'); searchInput.value = ''; }
@@ -519,7 +519,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && searchModa
 searchInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
   const q = searchInput.value.trim();
-  if (!q) { searchResults.innerHTML = `<div class="search-hint">type an email above to find people.</div>`; return; }
+  if (!q) { searchResults.innerHTML = `<div class="search-hint">type a name above to find people.</div>`; return; }
   searchTimer = setTimeout(() => runSearch(q), 250);
 });
 
@@ -545,7 +545,7 @@ function renderResult(u) {
       <span class="av">${avatar}</span>
       <span class="meta">
         <div class="nm">${escapeHtml(u.displayName || 'traveler')}</div>
-        <div class="em">${escapeHtml(u.email || '')}</div>
+        <div class="em">${u.followersCount || 0} follower${u.followersCount === 1 ? '' : 's'}</div>
       </span>
     </a>
     ${btn}

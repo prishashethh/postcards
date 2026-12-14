@@ -734,12 +734,12 @@ const ICONS = {
 };
 
 // ─── Storage keys ───────────────────────────────────────────────────────
-// Local dev talks to your own machine; the live site talks to the deployed server.
-// ↓ Replace with your Render URL after deploying the backend.
-const PROD_API = 'https://YOUR-APP.onrender.com';
-const API_BASE = ['localhost', '127.0.0.1'].includes(location.hostname)
+// The server that serves these pages is also the API, so calls are same-origin.
+// The one exception is local development with Live Server (another port),
+// which talks to the API on localhost:3000.
+const API_BASE = (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '3000')
   ? 'http://localhost:3000'
-  : PROD_API;
+  : '';
 
 // If ?user=<id> is present we're viewing someone else's profile (read-only + follow).
 const viewUserId = new URLSearchParams(location.search).get('user');
@@ -751,6 +751,7 @@ let profile = defaultProfile();
 
 function mapUser(u) {
   return {
+    id: u.id || '',
     name: u.displayName || 'your name',
     email: u.email || '',
     bio: u.bio || '',
@@ -822,7 +823,6 @@ async function openPeople(kind) {
         <span class="av">${av}</span>
         <span class="p-meta">
           <div class="p-name">${escapeHtml(p.displayName || 'traveler')}</div>
-          <div class="p-email">${escapeHtml(p.email || '')}</div>
         </span>
       </a>`;
     }).join('');
@@ -942,6 +942,10 @@ function flagEmoji(countryName) {
   return String.fromCodePoint(...[...iso].map(c => 127397 + c.charCodeAt(0)));
 }
 
+// Only http(s) links may be followed, and only https or inline images shown:
+// these values are saved by users and seen by other users.
+function safeLinkUrl(u) { return /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : ''; }
+function safeImgUrl(u) { const s = String(u || '').trim(); return /^(https:\/\/|data:image\/(jpeg|png|webp|gif);)/i.test(s) ? s : ''; }
 function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function initials(name){ return (name||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase() || '?'; }
 
@@ -1080,14 +1084,17 @@ function renderHeader() {
   editBtn.innerHTML = ICONS.edit;
   editBtn.style.display = readOnly ? 'none' : '';
   const av = document.getElementById('avatar');
-  av.innerHTML = profile.avatar ? `<img src="${profile.avatar}" alt="${escapeHtml(profile.name)}" />` : escapeHtml(initials(profile.name));
+  av.innerHTML = safeImgUrl(profile.avatar) ? `<img src="${escapeHtml(safeImgUrl(profile.avatar))}" alt="${escapeHtml(profile.name)}" />` : escapeHtml(initials(profile.name));
 
   document.getElementById('p-name').textContent = profile.name || 'your name';
-  document.getElementById('p-email').textContent = profile.email || '—';
+  // your email shows only on your own passport, never to visitors
+  const emailEl = document.getElementById('p-email');
+  emailEl.textContent = profile.email || '—';
+  emailEl.closest('.pp-row').style.display = readOnly ? 'none' : '';
   document.getElementById('p-bio').textContent = profile.bio || '—';
 
   // decorative passport number + machine-readable zone (derived, stable per user)
-  const seed = (profile.email || profile.name || 'postcards');
+  const seed = (profile.id || profile.name || 'postcards');
   let h = 0; for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const passNo = 'PST' + String(1000000 + (h % 9000000));
   const noEl = document.getElementById('pp-no'); if (noEl) noEl.textContent = passNo;
@@ -1117,7 +1124,10 @@ function renderHeader() {
     <div class="pp-row pp-row-click" data-people="following"><span class="pp-k">following</span><span class="pp-dots"></span><span class="pp-v pp-num">${social.followingCount}</span></div>`;
 
   const s = profile.socials || {};
-  const link = (url, icon) => `<a class="social-link ${url ? '' : 'disabled'}" ${url ? `href="${escapeHtml(url)}" target="_blank" rel="noopener"` : ''}>${icon}</a>`;
+  const link = (raw, icon) => {
+    const url = safeLinkUrl(raw);
+    return `<a class="social-link ${url ? '' : 'disabled'}" ${url ? `href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"` : ''}>${icon}</a>`;
+  };
   document.getElementById('socials').innerHTML =
     link(s.instagram, ICONS.instagram) + link(s.twitter, ICONS.twitter) + link(s.linkedin, ICONS.linkedin);
 
@@ -1140,7 +1150,7 @@ function renderTop5() {
   if (!items.length) { c.innerHTML = `<div class="empty-hint">${readOnly ? 'no favorite trips picked yet.' : 'no favorites yet — click <b>edit</b> to pick up to 5 trips.'}</div>`; return; }
   c.innerHTML = `<div class="top5-grid">${items.map(({ sel, trip }) => {
     const idx = Math.min(sel.photoIndex || 0, Math.max(0, trip.photos.length - 1));
-    const img = trip.photos.length ? `<img src="${trip.photos[idx]}" alt="${escapeHtml(trip.city)}" />` : `<div class="tc-noimg">no photo</div>`;
+    const img = trip.photos.length ? `<img src="${escapeHtml(safeImgUrl(trip.photos[idx]))}" alt="${escapeHtml(trip.city)}" />` : `<div class="tc-noimg">no photo</div>`;
     return `<div class="trip-card">
       ${img}<div class="overlay"></div>
       <div class="tc-text">
@@ -1155,7 +1165,7 @@ function renderTop5() {
 function renderBucket() {
   const c = document.getElementById('bucket-container');
   const items = profile.bucket || [];
-  if (!items.length) { c.innerHTML = `<div class="empty-hint">${readOnly ? 'no dream destinations added yet.' : 'no dream destinations yet — click <b>edit</b> to add up to 3.'}</div>`; return; }
+  if (!items.length) { c.innerHTML = `<div class="empty-hint">${readOnly ? 'no dream destinations added yet.' : 'no dream destinations yet — click <b>edit</b> to add up to 5.'}</div>`; return; }
   c.innerHTML = `<div class="bucket-grid">${items.map(b => `
     <div class="bucket-item">
       <div class="bi-head">${ICONS.heart}<div><div class="bi-city">${escapeHtml(b.city || 'somewhere')}</div><div class="bi-country">${escapeHtml(b.country || '')}</div></div></div>
@@ -1212,7 +1222,7 @@ document.getElementById('edit-profile-btn').addEventListener('click', () => {
 function renderModalAvatar() {
   const el = document.getElementById('modal-avatar');
   const name = document.getElementById('f-name').value || profile.name;
-  el.innerHTML = draftAvatar ? `<img src="${draftAvatar}" alt="" />` : escapeHtml(initials(name));
+  el.innerHTML = safeImgUrl(draftAvatar) ? `<img src="${escapeHtml(safeImgUrl(draftAvatar))}" alt="" />` : escapeHtml(initials(name));
 }
 document.getElementById('f-name').addEventListener('input', renderModalAvatar);
 document.getElementById('avatar-upload-btn').addEventListener('click', () => document.getElementById('avatar-file-input').click());
@@ -1303,7 +1313,7 @@ function renderTripList(query) {
     const selected = i !== -1;
     const featuredIdx = selected ? (t5draft[i].photoIndex || 0) : 0;
     const photos = selected ? (t.photos.length
-      ? `<div class="tr-photos">${t.photos.map((src, pi) => `<div class="tr-photo ${pi === featuredIdx ? 'featured' : ''}" data-pin="${escapeHtml(t.pinKey)}" data-trip="${escapeHtml(t.tripId)}" data-pi="${pi}"><img src="${src}" alt="" /></div>`).join('')}</div>`
+      ? `<div class="tr-photos">${t.photos.map((src, pi) => `<div class="tr-photo ${pi === featuredIdx ? 'featured' : ''}" data-pin="${escapeHtml(t.pinKey)}" data-trip="${escapeHtml(t.tripId)}" data-pi="${pi}"><img src="${escapeHtml(safeImgUrl(src))}" alt="" /></div>`).join('')}</div>`
       : `<div class="tr-nophoto">no photos for this trip — card will show a colored background.</div>`) : '';
     return `<div class="trip-row ${selected ? 'selected' : ''}" data-pin="${escapeHtml(t.pinKey)}" data-trip="${escapeHtml(t.tripId)}">
       <div class="tr-top">
@@ -1346,7 +1356,7 @@ document.getElementById('edit-bucket-btn').addEventListener('click', () => {
 });
 function renderBucketEditor() {
   const c = document.getElementById('bucket-edit-list');
-  if (!bktdraft.length) c.innerHTML = `<div class="empty-hint">add up to 3 dream destinations.</div>`;
+  if (!bktdraft.length) c.innerHTML = `<div class="empty-hint">add up to 5 dream destinations.</div>`;
   else c.innerHTML = bktdraft.map((b, i) => `
     <div class="bucket-edit-item">
       <button class="remove" data-rm="${i}" title="remove">✕</button>
@@ -1356,7 +1366,7 @@ function renderBucketEditor() {
       </div>
       <div class="field"><label>why i want to go</label><textarea data-i="${i}" data-k="why" placeholder="what draws you there…">${escapeHtml(b.why || '')}</textarea></div>
     </div>`).join('');
-  document.getElementById('add-bucket-btn').style.display = bktdraft.length >= 3 ? 'none' : '';
+  document.getElementById('add-bucket-btn').style.display = bktdraft.length >= 5 ? 'none' : '';
 }
 function syncBucketDraftFromInputs() {
   document.querySelectorAll('#bucket-edit-list [data-i]').forEach(el => {
@@ -1368,7 +1378,7 @@ document.getElementById('bucket-edit-list').addEventListener('click', e => {
   if (rm) { syncBucketDraftFromInputs(); bktdraft.splice(+rm.dataset.rm, 1); renderBucketEditor(); }
 });
 document.getElementById('add-bucket-btn').addEventListener('click', () => {
-  if (bktdraft.length >= 3) return;
+  if (bktdraft.length >= 5) return;
   syncBucketDraftFromInputs();
   bktdraft.push({ city: '', country: '', why: '' });
   renderBucketEditor();

@@ -320,12 +320,12 @@
   <input type="file" id="photo-file-input" accept="image/*" multiple style="display:none" />
 
 <script>
-// Local dev talks to your own machine; the live site talks to the deployed server.
-// ↓ Replace with your Render URL after deploying the backend.
-const PROD_API = 'https://YOUR-APP.onrender.com';
-const API_BASE = ['localhost', '127.0.0.1'].includes(location.hostname)
+// The server that serves these pages is also the API, so calls are same-origin.
+// The one exception is local development with Live Server (another port),
+// which talks to the API on localhost:3000.
+const API_BASE = (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '3000')
   ? 'http://localhost:3000'
-  : PROD_API;
+  : '';
 
 // In-memory copy of pins so we can mutate (add photos) and persist per-pin.
 let data = { pins: [] };
@@ -415,7 +415,7 @@ function renderCard(entry, idx) {
   const { city, country, trip } = entry;
   const photos = trip.photos || [];
   const cover = photos.length
-    ? `<img class="pc-cover" src="${photos[0]}" alt="Photo from ${escapeHtml(city)}" />`
+    ? `<img class="pc-cover" src="${escapeHtml(safeImgUrl(photos[0]))}" alt="Photo from ${escapeHtml(city)}" />`
     : '';
   const photoCount = photos.length > 1
     ? `<span class="pc-photo-count">${photos.length} photos</span>` : '';
@@ -476,6 +476,10 @@ function section(label, value) {
   return `<div class="pc-section"><div class="lbl">${label}</div>${body}</div>`;
 }
 
+// Only http(s) links may be followed, and only https or inline images shown:
+// these values are saved by users and seen by other users.
+function safeLinkUrl(u) { return /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : ''; }
+function safeImgUrl(u) { const s = String(u || '').trim(); return /^(https:\/\/|data:image\/(jpeg|png|webp|gif);)/i.test(s) ? s : ''; }
 function escapeHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
                   .replace(/"/g,'&quot;').replace(/'/g,'&#39;');

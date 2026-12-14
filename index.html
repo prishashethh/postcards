@@ -772,7 +772,7 @@ function renderPhotosGrid(trip) {
   if (!grid) return;
   grid.innerHTML = (trip.photos || []).map((src, i) => `
     <div class="photo-thumb">
-      <img src="${src}" alt="photo ${i+1}" />
+      <img src="${escapeHtml(safeImgUrl(src))}" alt="photo ${i+1}" />
       <button class="photo-remove" onclick="removePhoto(${i})" title="Remove">✕</button>
     </div>`).join('');
 }
@@ -1023,12 +1023,12 @@ document.addEventListener('click', e => {
 });
 
 // ─── API layer ──────────────────────────────────────────────────────────
-// Local dev talks to your own machine; the live site talks to the deployed server.
-// ↓ Replace with your Render URL after deploying the backend.
-const PROD_API = 'https://YOUR-APP.onrender.com';
-const API_BASE = ['localhost', '127.0.0.1'].includes(location.hostname)
+// The server that serves these pages is also the API, so calls are same-origin.
+// The one exception is local development with Live Server (another port),
+// which talks to the API on localhost:3000.
+const API_BASE = (['localhost', '127.0.0.1'].includes(location.hostname) && location.port !== '3000')
   ? 'http://localhost:3000'
-  : PROD_API;
+  : '';
 
 async function apiFetch(path, opts = {}) {
   const res = await fetch(API_BASE + path, {
@@ -1111,6 +1111,10 @@ function showToast(msg) {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
+// Only http(s) links may be followed, and only https or inline images shown:
+// these values are saved by users and seen by other users.
+function safeLinkUrl(u) { return /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : ''; }
+function safeImgUrl(u) { const s = String(u || '').trim(); return /^(https:\/\/|data:image\/(jpeg|png|webp|gif);)/i.test(s) ? s : ''; }
 function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function escapeAttr(s) { return String(s).replace(/'/g,"\\'").replace(/"/g,'&quot;'); }
 </script>
