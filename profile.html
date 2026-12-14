@@ -13,8 +13,8 @@
     :root {
       --bg:           #ffffff;
       --surface:      #ffffff;
-      --card:         #f1ebff;
-      --border:       #e7ddf7;
+      --card:         #ffffff;
+      --border:       #ebe8f0;
       --text-primary: #2a2336;
       --text-muted:   #897fa3;
       --accent:       #8962d8;
@@ -246,17 +246,17 @@
 
     /* ══════════════════════ PASSPORT THEME ══════════════════════ */
     :root {
-      --pp-paper:    #fbf8ff;   /* lavender-white page paper */
-      --pp-paper-2:  #f1eaff;
+      --pp-paper:    #ffffff;   /* lavender-white page paper */
+      --pp-paper-2:  #f5f3f9;
       --pp-ink:      #33264f;   /* dark purple ink */
       --pp-ink-soft: #7b6d99;
       --pp-gold:     #8962d8;   /* accent ink (same as the app accent) */
       --pp-gold-soft:#cdbcf2;
       --pp-line:     #cbbbe9;   /* dotted leaders */
-      --pp-cover:    #efe7ff;   /* pale lilac cloth cover */
-      --pp-cover-2:  #dccdfb;
+      --pp-cover:    #ffffff;   /* pale lilac cloth cover */
+      --pp-cover-2:  #f2eff8;
       --pp-foil:     #4a3381;   /* deep purple ink pressed into the cover */
-      --pp-w:        400px;     /* one page; the open book is two of these */
+      --pp-w: max(340px, min(470px, calc((100vh - 220px) / 1.38), calc(50vw - 40px)));  /* one page, sized to fit the window; the open book is two */
       --pp-turn:     0.9s cubic-bezier(0.6, 0.04, 0.24, 1);
       --pp-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.16'/%3E%3C/svg%3E");
       /* faint wavy "security print" like real passport paper */
@@ -264,25 +264,39 @@
     }
 
     /* desk backdrop */
-    html { background: #e4dbf5; }
-    body { min-height: 100vh; background: radial-gradient(1100px 620px at 50% -8%, #f3eefb, #e4dbf5 72%); }
+    html { background: #ffffff; }
+    body { min-height: 100vh; background: radial-gradient(1100px 620px at 50% -8%, #ffffff, #f6f5f9 72%); }
 
     /* ── Stage + book ──
-       The book is one page wide. Pages turn around their left edge (the spine),
-       so a turned page lands to the left and shows its back: an open spread.
-       While open, the book slides right by half a page to keep the spread centred. */
-    .wrap { max-width: 920px; display: block; padding: 40px 20px 72px; }
+       The book is built from leaves (see ppBuild). On wide screens each leaf has a
+       front (a right-hand page) and a back (the left-hand page of the next spread),
+       so an open spread carries content on both sides. Leaves turn around the spine;
+       while open, the book slides right by half a page to keep the spread centred. */
+    .wrap {
+      max-width: none; min-height: calc(100vh - 62px);
+      display: flex; flex-direction: column; justify-content: center;
+      padding: 28px 20px 32px;
+    }
     .pp-book {
       position: relative; width: var(--pp-w); margin: 0 auto;
-      perspective: 2400px; min-height: 540px;
+      perspective: 2400px; min-height: 460px;
       transition: transform var(--pp-turn);
     }
     .pp-book.open { transform: translateX(calc(var(--pp-w) / 2)); }
+    /* one soft shadow under the whole book. Pages carry none of their own,
+       or they'd stack up into a dark haze. Widens to cover the open spread. */
+    .pp-book::before {
+      content: ""; position: absolute; top: 0; bottom: 0; left: 0; right: 0; z-index: 0;
+      border-radius: 4px 10px 10px 4px; pointer-events: none;
+      box-shadow: 0 24px 40px -22px rgba(51,38,79,0.30), 0 2px 10px rgba(51,38,79,0.06);
+      transition: left var(--pp-turn);
+    }
+    .pp-book.open::before { left: calc(-1 * var(--pp-w)); border-radius: 10px; }
     /* edges of the remaining pages peeking out on the right */
     .pp-book::after {
-      content: ""; position: absolute; top: 6px; bottom: 6px; right: -5px; width: 6px; z-index: 0;
-      background: repeating-linear-gradient(90deg, #f6f1ff 0 1px, #d6c9f1 1px 2px);
-      border-radius: 0 6px 6px 0; box-shadow: 2px 3px 8px rgba(51,38,79,0.12);
+      content: ""; position: absolute; top: 6px; bottom: 6px; right: -4px; width: 5px; z-index: 0;
+      background: repeating-linear-gradient(90deg, #ffffff 0 1px, #e4e1ea 1px 2px);
+      border-radius: 0 6px 6px 0;
     }
 
     .page {
@@ -291,52 +305,58 @@
       transition: transform var(--pp-turn);
     }
     .page.turned { transform: rotateY(-180deg); }
-    .page > :first-child,
-    .page-verso {
+    .page.is-cover { cursor: pointer; }
+    .page.is-cover.turned { cursor: default; }
+    .leaf-side {
+      position: absolute; inset: 0; overflow: hidden;
       -webkit-backface-visibility: hidden; backface-visibility: hidden;
       border-radius: 2px 10px 10px 2px;
     }
-    .page-verso { position: absolute; inset: 0; transform: rotateY(180deg); overflow: hidden; }
+    .leaf-back { transform: rotateY(180deg); border-radius: 10px 2px 2px 10px; }
+    .leaf-side > .pp-face { min-height: 100%; }
 
-    /* paper, shared by the front of each page and the back of every page */
-    .page > .card,
-    .page-verso {
+    /* paper, with a soft gutter shadow on the spine side of each page */
+    .leaf-side.paper {
       background:
-        linear-gradient(90deg, rgba(51,38,79,0.10), transparent 30px),   /* gutter shadow at the spine */
-        var(--pp-grain),
-        var(--pp-guilloche),
-        var(--pp-paper);
+        linear-gradient(90deg, rgba(51,38,79,0.07), transparent 28px),
+        var(--pp-grain), var(--pp-guilloche), var(--pp-paper);
       background-size: auto, 140px 140px, 120px 24px, auto;
-      box-shadow: 0 14px 34px rgba(51,38,79,0.18), 0 2px 6px rgba(51,38,79,0.08);
+      box-shadow: inset 0 0 0 1px rgba(51,38,79,0.06);
     }
-    .page > .card {
-      min-height: 100%; border: none;
-      color: var(--pp-ink); padding: 34px 30px 42px 34px;
+    .leaf-back.paper {
+      background:
+        linear-gradient(270deg, rgba(51,38,79,0.07), transparent 28px),
+        var(--pp-grain), var(--pp-guilloche), var(--pp-paper);
+      background-size: auto, 140px 140px, 120px 24px, auto;
     }
-    .page > .card::before,
-    .page-verso::before {
+    .leaf-side.paper::before {
       content: ""; position: absolute; inset: 12px 12px 12px 16px; pointer-events: none;
       border: 1px solid rgba(137,98,216,0.22); border-radius: 3px;
     }
+    .leaf-back.paper::before { inset: 12px 16px 12px 12px; }
+
+    /* content faces sit on the paper with no card chrome of their own */
+    .page .card {
+      background: none; border: none; box-shadow: none; border-radius: 0;
+      display: flex; flex-direction: column;
+      color: var(--pp-ink); padding: 34px 32px 44px 36px;
+    }
+    .leaf-back .card { padding: 34px 36px 44px 32px; }
     .pp-page-num {
       position: absolute; bottom: 20px; right: 26px; z-index: 3;
       font-family: 'Courier New', monospace; font-size: 0.62rem; letter-spacing: 0.16em;
       color: var(--pp-ink-soft); opacity: 0.8;
     }
+    .leaf-back .pp-page-num { right: auto; left: 26px; }
 
-    /* back of a page: a faint postmark watermark */
-    .page-verso .verso-mark {
+    /* closing endpaper, used when the content leaves the last spread one page short */
+    .verso-mark {
       position: absolute; left: 50%; top: 50%; width: 62%; transform: translate(-50%, -50%) rotate(-12deg);
-      color: var(--pp-gold); opacity: 0.05;
+      color: var(--pp-gold); opacity: 0.05; pointer-events: none;
     }
-    .page-verso .verso-mark svg { width: 100%; height: auto; display: block; }
-    /* back of the cover: lavender endpaper with the holder's name */
-    .page-verso.inside-cover { background: var(--pp-guilloche), linear-gradient(160deg, #efe7ff, #e3d7fb); background-size: 120px 24px, auto; }
-    .inside-cover .ic-text {
-      position: absolute; left: 0; right: 0; bottom: 64px; text-align: center; color: var(--pp-ink);
-    }
-    .inside-cover .ic-label { font-size: 0.66rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--pp-ink-soft); }
-    .inside-cover .ic-name { font-family: var(--font-display); font-style: italic; font-size: 1.35rem; margin-top: 8px; }
+    .verso-mark svg { width: 100%; height: auto; display: block; }
+    .pp-endpaper { align-items: center; justify-content: center; }
+    .pp-end-text { font-family: var(--font-display); font-style: italic; font-size: 1.1rem; color: var(--pp-ink-soft); }
 
     /* passport-page typography */
     .page .section-head .titles h2 { color: var(--pp-ink); }
@@ -346,28 +366,29 @@
     .page .btn-light { background: rgba(137,98,216,0.10); color: var(--pp-ink); border: 1px solid var(--pp-gold-soft); }
     .page .btn-light:hover { background: rgba(137,98,216,0.2); }
 
-    /* ── Cover: pale lilac cloth, deep purple ink, a postmark emblem ── */
-    .page-cover { cursor: pointer; }
-    .page-cover.turned { cursor: default; }
+    /* ── Cover: white board, a double purple frame, deep purple ink ── */
     .cover-inner {
-      position: relative; min-height: 100%; padding: 64px 30px 54px;
+      position: relative; min-height: 100%; padding: 64px 30px 74px;
       display: flex; flex-direction: column; align-items: center; text-align: center;
-      color: var(--pp-foil); border-radius: 2px 12px 12px 2px;
+      color: var(--pp-foil);
       background:
-        linear-gradient(90deg, rgba(74,51,129,0.18), rgba(74,51,129,0.04) 14px, transparent 26px),  /* spine */
-        repeating-linear-gradient(45deg, rgba(110,76,196,0.04) 0 1px, transparent 1px 4px),         /* cloth weave */
-        repeating-linear-gradient(-45deg, rgba(110,76,196,0.04) 0 1px, transparent 1px 4px),
+        linear-gradient(90deg, rgba(74,51,129,0.08), transparent 18px),   /* spine */
         var(--pp-grain),
         linear-gradient(165deg, var(--pp-cover), var(--pp-cover-2));
-      background-size: auto, auto, auto, 140px 140px, auto;
-      box-shadow: 0 18px 40px rgba(51,38,79,0.22), 0 3px 8px rgba(51,38,79,0.12), inset 0 0 50px rgba(110,76,196,0.10);
+      background-size: auto, 140px 140px, auto;
+      box-shadow: inset 0 0 0 1px rgba(74,51,129,0.08);
+    }
+    .cover-inner::before {
+      content: ""; position: absolute; inset: 16px 16px 16px 22px; pointer-events: none;
+      border: 2px solid var(--pp-gold); border-radius: 6px;
+      box-shadow: inset 0 0 0 4px var(--pp-cover), inset 0 0 0 5px var(--pp-gold-soft);
     }
     /* ink pressed into the cloth: a light edge below each letter */
     .cover-brand, .cover-title, .cover-name, .cover-emblem {
       text-shadow: 0 1px 0 rgba(255,255,255,0.7);
     }
     .cover-brand { font-family: var(--font-display); font-style: italic; font-size: 1.15rem; letter-spacing: 0.04em; opacity: 0.9; }
-    .cover-emblem { width: 168px; margin: 44px 0 36px; color: var(--pp-foil); filter: drop-shadow(0 1px 0 rgba(255,255,255,0.7)); }
+    .cover-emblem { width: 168px; margin: 44px 0 36px; color: var(--pp-gold); filter: drop-shadow(0 1px 0 rgba(255,255,255,0.7)); }
     .cover-emblem svg { width: 100%; height: auto; display: block; overflow: visible; }
     .cover-title {
       font-family: var(--font-display); font-weight: 600; font-size: 2.1rem;
@@ -377,23 +398,29 @@
     .cover-chip { margin-top: auto; opacity: 0.75; }
     .cover-chip svg { width: 34px; height: 22px; display: block; }
     .cover-open-hint {
-      position: absolute; bottom: 18px; left: 0; right: 0; font-size: 0.68rem; letter-spacing: 0.08em;
+      position: absolute; bottom: 34px; left: 0; right: 0; font-size: 0.68rem; letter-spacing: 0.08em;
       color: var(--pp-foil); opacity: 0.6;
     }
 
     /* ── Data page (identification) ── */
-    .pp-datapage-inner { display: grid; grid-template-columns: auto 1fr; gap: 20px; align-items: start; }
-    .pp-photo-col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    /* left page: the holder */
+    .pp-id-left { align-items: center; justify-content: center; text-align: center; gap: 14px; }
+    .pp-id-left .pp-doc-title { padding-right: 0; margin-bottom: 4px; }
     .pp-photo-box {
-      width: 108px; height: 136px; padding: 6px; background: #fff;
-      border: 1.5px solid var(--pp-ink); box-shadow: inset 0 0 0 1px var(--pp-gold-soft), var(--shadow-sm);
+      width: 156px; height: 196px; padding: 7px; background: #fff;
+      border: 1.5px solid var(--pp-ink); box-shadow: inset 0 0 0 1px var(--pp-gold-soft);
     }
     .pp-photo-box .avatar {
       width: 100%; height: 100%; border-radius: 2px; border: none; box-shadow: none;
-      background: var(--pp-paper-2); color: var(--pp-ink); font-family: var(--font-display); font-size: 2rem;
+      background: var(--pp-paper-2); color: var(--pp-ink); font-family: var(--font-display); font-size: 2.6rem;
     }
     .pp-photo-box .avatar img { border-radius: 2px; }
-    .pp-photo-col .socials { justify-content: center; gap: 6px; }
+    .pp-id-left .ic-name { font-family: var(--font-display); font-style: italic; font-size: 1.45rem; color: var(--pp-ink); margin-top: 4px; }
+    .pp-id-left .socials { justify-content: center; gap: 8px; }
+    .pp-id-left #follow-btn { margin-top: 6px; }
+    /* right page: the details, with the code lines pinned to the bottom */
+    .pp-datapage .pp-fields { margin-bottom: 22px; }
+    .pp-datapage .pp-mrz { margin-top: auto; }
     .page .social-link { width: 30px; height: 30px; border-color: var(--pp-gold-soft); color: var(--pp-ink-soft); background: rgba(255,255,255,0.6); }
     .page .social-link svg { width: 14px; height: 14px; }
     .page .social-link:hover { border-color: var(--pp-gold); color: var(--pp-gold); }
@@ -413,7 +440,6 @@
     .pp-row-click { cursor: pointer; }
     .pp-row-click:hover .pp-v { color: var(--pp-gold); }
     .pp-row-click:hover .pp-dots { border-bottom-color: var(--pp-gold-soft); }
-    .pp-fields #follow-btn { margin-top: 16px; align-self: flex-start; }
     .pp-datapage .edit-icon-btn { top: 26px; right: 24px; width: 30px; height: 30px; background: #fff; border-color: var(--pp-gold-soft); color: var(--pp-ink-soft); }
     .pp-datapage .edit-icon-btn:hover { border-color: var(--pp-gold); color: var(--pp-gold); background: #fff; }
 
@@ -435,11 +461,9 @@
     .page .bucket-item .bi-why { color: #4a3f63; }
 
     /* ── Visa stamps ── */
-    .visa-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px 18px; padding: 14px 0 8px; }
-    .visa-grid.dense { gap: 4px; padding: 20px 0; }
-    .visa-grid.dense .visa { margin: -4px -10px; }
+    .visa-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 10px; padding: 10px 0 8px; }
     .visa {
-      position: relative; width: 138px; min-height: 106px; padding: 12px 10px;
+      position: relative; width: 112px; min-height: 92px; padding: 10px 8px;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-align: center;
       color: var(--visa-c, var(--pp-ink));
       border: 2.5px solid var(--visa-c, var(--pp-ink)); border-radius: 12px;
@@ -447,11 +471,11 @@
       transform: rotate(var(--r, 0deg)); transition: transform 0.18s ease;
       mix-blend-mode: multiply; opacity: 0.9;
     }
-    .visa.round { border-radius: 50%; width: 128px; height: 128px; min-height: 0; }
+    .visa.round { border-radius: 50%; width: 108px; height: 108px; min-height: 0; }
     .visa::before { content: ""; position: absolute; inset: 5px; border: 1px dashed var(--visa-c); border-radius: inherit; opacity: 0.5; }
     .visa:hover { transform: rotate(0deg) scale(1.07); z-index: 6; }
     .visa .v-head { font-size: 0.5rem; letter-spacing: 0.22em; text-transform: uppercase; opacity: 0.75; }
-    .visa .v-country { font-family: var(--font-display); font-weight: 700; font-size: 0.98rem; line-height: 1.05; letter-spacing: 0.02em; }
+    .visa .v-country { font-family: var(--font-display); font-weight: 700; font-size: 0.88rem; line-height: 1.05; letter-spacing: 0.02em; }
     .visa .v-city { font-size: 0.62rem; letter-spacing: 0.05em; opacity: 0.92; text-transform: lowercase; }
     .visa .v-date { font-family: 'Courier New', monospace; font-size: 0.6rem; letter-spacing: 0.14em; margin-top: 3px; opacity: 0.85; }
     .visa--green  { --visa-c: #2f7d5b; }
@@ -475,7 +499,7 @@
     .page .year-row .yr-summary b { color: var(--pp-ink); }
 
     /* ── Flip navigation ── */
-    .pp-nav { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 30px; position: relative; z-index: 20; }
+    .pp-nav { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 22px; position: relative; z-index: 20; }
     .pp-arrow {
       width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--pp-gold-soft);
       background: #fff; color: var(--pp-ink); font-size: 1.5rem; cursor: pointer;
@@ -488,14 +512,10 @@
 
     /* Too narrow for an open spread: one page at a time, turned pages flip away */
     @media (max-width: 899px) {
-      :root { --pp-w: min(420px, calc(100vw - 40px)); }
+      :root { --pp-w: min(440px, calc(100vw - 40px)); }
       .pp-book.open { transform: none; }
-      .page-verso { display: none; }
+      .pp-book.open::before { left: 0; border-radius: 4px 10px 10px 4px; }
       .pp-indicator { min-width: 130px; font-size: 0.75rem; }
-    }
-    @media (max-width: 380px) {
-      .pp-datapage-inner { grid-template-columns: 1fr; justify-items: center; }
-      .pp-fields { width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
       .pp-book, .page { transition-duration: 0.01s; }
@@ -517,9 +537,11 @@
   <div class="wrap">
     <div class="pp-book" id="pp-book">
 
-      <!-- Page 1 · cover -->
-      <div class="page page-cover">
-        <div class="cover-inner">
+      <!-- The passport's faces, in reading order. ppBuild() binds them into
+           turning leaves; on wide screens two faces share each spread. -->
+
+      <!-- cover -->
+      <div class="pp-face cover-inner" data-title="cover">
           <div class="cover-brand">postcards</div>
           <div class="cover-emblem" aria-hidden="true">
             <!-- postmark: lettered ring + wavy cancellation lines -->
@@ -543,39 +565,37 @@
             <svg viewBox="0 0 34 22" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="32" height="20" rx="3"/><circle cx="17" cy="11" r="5"/><path d="M1 11h11M22 11h11"/></svg>
           </div>
           <div class="cover-open-hint">click to open</div>
-        </div>
       </div>
 
-      <!-- Page 2 · identification -->
-      <div class="page">
-        <section class="card pp-datapage" id="profile-card">
-          <button class="edit-icon-btn" id="edit-profile-btn" title="Edit profile" aria-label="Edit profile"></button>
-          <div class="pp-datapage-inner">
-            <div class="pp-photo-col">
-              <div class="pp-photo-box"><div class="avatar" id="avatar"></div></div>
-              <div class="socials" id="socials"></div>
-            </div>
-            <div class="pp-fields">
-              <div class="pp-doc-title">identification</div>
-              <div class="pp-doc-head">
-                <div><span class="pp-mk">type</span><span class="pp-mv">P</span></div>
-                <div><span class="pp-mk">code</span><span class="pp-mv">PST</span></div>
-                <div><span class="pp-mk">passport no.</span><span class="pp-mv" id="pp-no"></span></div>
-              </div>
-              <div class="pp-row"><span class="pp-k">name</span><span class="pp-dots"></span><span class="pp-v" id="p-name"></span></div>
-              <div class="pp-row"><span class="pp-k">email</span><span class="pp-dots"></span><span class="pp-v" id="p-email"></span></div>
-              <div class="pp-row pp-bio-row"><span class="pp-k">bio</span><span class="pp-dots"></span><span class="pp-v" id="p-bio"></span></div>
-              <div class="stats-row" id="stats-row"></div>
-              <button class="btn btn-primary" id="follow-btn" style="display:none;"></button>
-            </div>
+      <!-- identification, left: the holder -->
+      <section class="pp-face card pp-id-left" data-title="identification">
+        <div class="pp-doc-title">this passport belongs to</div>
+        <div class="pp-photo-box"><div class="avatar" id="avatar"></div></div>
+        <div class="ic-name" id="ic-name"></div>
+        <div class="socials" id="socials"></div>
+        <button class="btn btn-primary" id="follow-btn" style="display:none;"></button>
+      </section>
+
+      <!-- identification, right: the details -->
+      <section class="pp-face card pp-datapage" id="profile-card" data-title="identification">
+        <button class="edit-icon-btn" id="edit-profile-btn" title="Edit profile" aria-label="Edit profile"></button>
+        <div class="pp-fields">
+          <div class="pp-doc-title">identification</div>
+          <div class="pp-doc-head">
+            <div><span class="pp-mk">type</span><span class="pp-mv">P</span></div>
+            <div><span class="pp-mk">code</span><span class="pp-mv">PST</span></div>
+            <div><span class="pp-mk">passport no.</span><span class="pp-mv" id="pp-no"></span></div>
           </div>
-          <div class="pp-mrz" id="pp-mrz"></div>
-        </section>
-      </div>
+          <div class="pp-row"><span class="pp-k">name</span><span class="pp-dots"></span><span class="pp-v" id="p-name"></span></div>
+          <div class="pp-row"><span class="pp-k">email</span><span class="pp-dots"></span><span class="pp-v" id="p-email"></span></div>
+          <div class="pp-row pp-bio-row"><span class="pp-k">bio</span><span class="pp-dots"></span><span class="pp-v" id="p-bio"></span></div>
+          <div class="stats-row" id="stats-row"></div>
+        </div>
+        <div class="pp-mrz" id="pp-mrz"></div>
+      </section>
 
-      <!-- Page 3 · top 5 -->
-      <div class="page">
-        <section class="card">
+      <!-- top 5 -->
+        <section class="pp-face card" data-title="top 5 trips">
           <div class="section-head">
             <div class="titles">
               <h2>top 5 favorite trips</h2>
@@ -585,11 +605,9 @@
           </div>
           <div id="top5-container"></div>
         </section>
-      </div>
 
-      <!-- Page 4 · bucket list -->
-      <div class="page">
-        <section class="card">
+      <!-- bucket list -->
+        <section class="pp-face card" data-title="bucket list">
           <div class="section-head">
             <div class="titles">
               <h2><span id="bucket-heart"></span>travel bucket list</h2>
@@ -599,11 +617,9 @@
           </div>
           <div id="bucket-container"></div>
         </section>
-      </div>
 
-      <!-- Page 5 · visa stamps -->
-      <div class="page">
-        <section class="card">
+      <!-- visa stamps (more stamp pages are added after it as they fill up) -->
+        <section class="pp-face card" id="stamps-page" data-title="visa stamps">
           <div class="section-head">
             <div class="titles">
               <h2>visa stamps</h2>
@@ -612,11 +628,9 @@
           </div>
           <div id="stamps-container"></div>
         </section>
-      </div>
 
-      <!-- Page 6 · year in review -->
-      <div class="page">
-        <section class="card">
+      <!-- year in review -->
+        <section class="pp-face card" data-title="year in review">
           <div class="section-head">
             <div class="titles">
               <h2>year in review</h2>
@@ -625,7 +639,6 @@
           </div>
           <div id="year-container"></div>
         </section>
-      </div>
 
     </div>
 
@@ -967,6 +980,10 @@ function visitedCountriesList() {
 // its flag emoji, e.g. { 'France': 'stamps/france.png' }
 const STAMP_ART = {};
 
+// Once a page holds STAMPS_PER_PAGE stamps, the rest spill onto extra
+// "visa stamps" pages.
+const STAMPS_PER_PAGE = 9;
+
 function renderStamps() {
   const c = document.getElementById('stamps-container');
   const countries = visitedCountriesList();
@@ -975,8 +992,7 @@ function renderStamps() {
     return;
   }
   const palette = ['green', 'coral', 'violet', 'navy'];
-  const dense = countries.length >= 4;
-  c.innerHTML = `<div class="visa-grid ${dense ? 'dense' : ''}">${countries.map((cn, i) => {
+  const visaHtml = (cn, i) => {
     const color = palette[i % palette.length];
     const round = (i % 3 === 1);
     const rot = ((i * 37) % 17) - 8; // deterministic -8..8deg
@@ -988,7 +1004,28 @@ function renderStamps() {
       ${city}
       ${date}
     </div>`;
-  }).join('')}</div>`;
+  };
+  const gridHtml = (chunk, offset) =>
+    `<div class="visa-grid">${chunk.map((cn, j) => visaHtml(cn, offset + j)).join('')}</div>`;
+
+  c.innerHTML = gridHtml(countries.slice(0, STAMPS_PER_PAGE), 0);
+
+  // overflow pages, inserted right after the first stamps page
+  let after = document.getElementById('stamps-page');
+  for (let start = STAMPS_PER_PAGE; start < countries.length; start += STAMPS_PER_PAGE) {
+    const page = document.createElement('section');
+    page.className = 'pp-face card';
+    page.dataset.title = 'visa stamps';
+    page.innerHTML = `<div class="section-head">
+          <div class="titles">
+            <h2>visa stamps</h2>
+            <p>continued</p>
+          </div>
+        </div>
+        ${gridHtml(countries.slice(start, start + STAMPS_PER_PAGE), start)}`;
+    after.after(page);
+    after = page;
+  }
 }
 
 function renderYearReview() {
@@ -1349,59 +1386,137 @@ document.getElementById('logout-btn').addEventListener('click', (e) => {
 });
 
 // ─── Passport flip-through ────────────────────────────────────────────────
-const PAGE_TITLES = ['cover', 'identification', 'top 5 trips', 'bucket list', 'visa stamps', 'year in review'];
-let ppPages = [], ppIndex = 0, ppBookEl, ppIndicatorEl, ppPrev, ppNext;
+// The faces (cover, then each page of content) are authored in reading order
+// inside #pp-book. ppBuild() binds them into leaves that turn around the spine:
+// on wide screens a leaf carries one face on its front (a right-hand page) and
+// the next on its back (the left-hand page of the following spread); on narrow
+// screens each leaf holds one face and turned leaves flip out of view.
+const SPREAD_MQ = window.matchMedia('(min-width: 900px)');
+const VERSO_MARK = '<svg viewBox="0 0 120 120" fill="none" stroke="currentColor"><circle cx="60" cy="60" r="56" stroke-width="2.5"/><circle cx="60" cy="60" r="40" stroke-width="1.5"/><circle cx="60" cy="60" r="24" stroke-width="1.5"/></svg>';
+let ppFaces = [], ppPages = [], ppTitles = [], ppIndex = 0;
+let ppBookEl, ppIndicatorEl, ppPrev, ppNext, ppEndpaper = null, ppRO = null;
 
-// The book's height is the tallest page, so every page is the same size
+// The book's height is the tallest face, so every page is the same size
 // (like a real passport) and short pages don't leave a gap.
 function ppMeasure() {
   if (!ppBookEl || !ppPages.length) return;
-  ppBookEl.style.height = 'auto';             // let each page shrink to its content
+  ppBookEl.style.height = 'auto';             // let each face shrink to its content
   let h = 0;
-  ppPages.forEach(pg => { const c = pg.firstElementChild; if (c) h = Math.max(h, c.offsetHeight); });
+  ppBookEl.querySelectorAll('.pp-face').forEach(f => { h = Math.max(h, f.offsetHeight); });
   const portrait = ppBookEl.offsetWidth * 1.38; // passport proportions at minimum
   ppBookEl.style.height = Math.ceil(Math.max(h, portrait)) + 'px';
 }
+
+// a blank closing page, for when the content leaves the last spread one short
+function ppEndpaperFace() {
+  if (!ppEndpaper) {
+    ppEndpaper = document.createElement('section');
+    ppEndpaper.className = 'pp-face card pp-endpaper';
+    ppEndpaper.dataset.title = '';
+    ppEndpaper.innerHTML = '<div class="verso-mark">' + VERSO_MARK + '</div><div class="pp-end-text">safe travels</div>';
+    if (ppRO) ppRO.observe(ppEndpaper);
+  }
+  return ppEndpaper;
+}
+
+function ppBuild() {
+  const spread = SPREAD_MQ.matches;
+  // keep the reader's place: the face currently showing on the right
+  const current = ppPages[ppIndex] && ppPages[ppIndex].querySelector('.leaf-front > .pp-face');
+
+  const inner = ppFaces.slice(1);
+  if (spread && inner.length % 2) inner.push(ppEndpaperFace());
+  const leaves = [];
+  if (spread) {
+    leaves.push([ppFaces[0], inner[0]]);
+    for (let i = 1; i < inner.length; i += 2) leaves.push([inner[i], inner[i + 1] || null]);
+  } else {
+    ppFaces.forEach(f => leaves.push([f, null]));
+  }
+
+  ppPages.forEach(pg => pg.remove());
+  let num = 0;
+  const side = (face, cls, isCover) => {
+    const el = document.createElement('div');
+    el.className = 'leaf-side ' + cls + (isCover ? '' : ' paper');
+    el.appendChild(face);
+    if (!isCover && face !== ppEndpaper) {
+      const n = document.createElement('div');
+      n.className = 'pp-page-num';
+      n.textContent = 'PAGE ' + String(++num).padStart(2, '0');
+      el.appendChild(n);
+    }
+    return el;
+  };
+  ppPages = leaves.map(([front, back], idx) => {
+    const pg = document.createElement('div');
+    pg.className = 'page' + (idx === 0 ? ' is-cover' : '');
+    pg.appendChild(side(front, 'leaf-front', idx === 0));
+    if (back) pg.appendChild(side(back, 'leaf-back', false));
+    ppBookEl.appendChild(pg);
+    return pg;
+  });
+
+  // what each view is called in the indicator: both pages of a spread, deduplicated
+  ppTitles = leaves.map((leaf, k) => {
+    const shown = [spread && k > 0 ? leaves[k - 1][1] : null, leaf[0]];
+    return [...new Set(shown.filter(Boolean).map(f => f.dataset.title).filter(Boolean))].join('  ·  ');
+  });
+
+  let target = 0;
+  if (current) {
+    const j = ppPages.findIndex(pg => pg.contains(current));
+    if (j >= 0) target = current.parentElement.classList.contains('leaf-back') ? j + 1 : j;
+  }
+  ppIndex = -1;
+  ppShow(target);
+  ppMeasure();
+}
+
+// Resting stack order: turned leaves on the left (latest on top), unturned on
+// the right (current on top).
+function ppSettle(pg, idx) { pg.style.zIndex = idx < ppIndex ? (100 + idx) : (100 - idx); }
+const PP_TURN_MS = 950;   // a little longer than --pp-turn
+let ppZSeq = 0;
+
 function ppShow(i) {
+  const fresh = ppIndex < 0;   // just built: nothing is mid-turn
   ppIndex = Math.max(0, Math.min(ppPages.length - 1, i));
   ppPages.forEach((pg, idx) => {
-    pg.classList.toggle('turned', idx < ppIndex);
-    // turned pages stack on the left (latest on top), unturned on the right (current on top)
-    pg.style.zIndex = idx < ppIndex ? (100 + idx) : (100 - idx);
+    const turned = idx < ppIndex;
+    const moving = !fresh && pg.classList.contains('turned') !== turned;
+    pg.classList.toggle('turned', turned);
+    if (moving) {
+      // A leaf that is turning stays above everything until it lands, or it
+      // would slip under the stack it starts from (very visible when going back).
+      // The latest leaf to start turning goes on top of any still in flight.
+      clearTimeout(pg._ppTimer);
+      pg.style.zIndex = 300 + (++ppZSeq);
+      pg._ppTimer = setTimeout(() => { pg._ppTimer = null; ppSettle(pg, idx); }, PP_TURN_MS);
+    } else if (!pg._ppTimer) {
+      ppSettle(pg, idx);
+    }
   });
   ppBookEl.classList.toggle('open', ppIndex > 0);
   if (ppPrev) ppPrev.disabled = ppIndex === 0;
   if (ppNext) ppNext.disabled = ppIndex === ppPages.length - 1;
   if (ppIndicatorEl) ppIndicatorEl.textContent =
-    (PAGE_TITLES[ppIndex] || ('page ' + (ppIndex + 1))) + '  ·  ' + (ppIndex + 1) + ' / ' + ppPages.length;
+    (ppTitles[ppIndex] || ('page ' + (ppIndex + 1))) + '  ·  ' + (ppIndex + 1) + ' / ' + ppPages.length;
 }
-const VERSO_MARK = '<svg viewBox="0 0 120 120" fill="none" stroke="currentColor"><circle cx="60" cy="60" r="56" stroke-width="2.5"/><circle cx="60" cy="60" r="40" stroke-width="1.5"/><circle cx="60" cy="60" r="24" stroke-width="1.5"/></svg>';
+
 function initPassportBook() {
   ppBookEl = document.getElementById('pp-book');
   ppIndicatorEl = document.getElementById('pp-indicator');
   ppPrev = document.getElementById('pp-prev');
   ppNext = document.getElementById('pp-next');
   if (!ppBookEl) return;
-  ppPages = Array.from(ppBookEl.querySelectorAll('.page'));
-  ppPages.forEach((pg, idx) => {
-    // the back of each page, seen on the left once it's turned
-    const verso = document.createElement('div');
-    if (idx === 0) {
-      verso.className = 'page-verso inside-cover';
-      verso.innerHTML = '<div class="ic-text"><div class="ic-label">this passport belongs to</div><div class="ic-name" id="ic-name"></div></div>';
-    } else {
-      verso.className = 'page-verso';
-      verso.innerHTML = '<div class="verso-mark">' + VERSO_MARK + '</div>';
-      const n = document.createElement('div');
-      n.className = 'pp-page-num';
-      n.textContent = 'PAGE ' + String(idx).padStart(2, '0');
-      pg.firstElementChild.appendChild(n);
-    }
-    pg.appendChild(verso);
-  });
-  const holderName = document.getElementById('ic-name');
-  if (holderName) holderName.textContent = profile.name || 'a curious traveler';
-  ppPages[0].addEventListener('click', () => { if (ppIndex === 0) ppShow(1); });
+  ppFaces = Array.from(ppBookEl.querySelectorAll(':scope > .pp-face'));
+  if (window.ResizeObserver) {
+    ppRO = new ResizeObserver(() => ppMeasure());
+    ppFaces.forEach(f => ppRO.observe(f));
+  }
+  ppBuild();
+  ppBookEl.addEventListener('click', e => { if (ppIndex === 0 && e.target.closest('.page.is-cover')) ppShow(1); });
   ppPrev && ppPrev.addEventListener('click', () => ppShow(ppIndex - 1));
   ppNext && ppNext.addEventListener('click', () => ppShow(ppIndex + 1));
   document.addEventListener('keydown', e => {
@@ -1409,13 +1524,8 @@ function initPassportBook() {
     if (e.key === 'ArrowLeft') ppShow(ppIndex - 1);
     else if (e.key === 'ArrowRight') ppShow(ppIndex + 1);
   });
-  if (window.ResizeObserver) {
-    const ro = new ResizeObserver(() => ppMeasure());
-    ppPages.forEach(pg => pg.firstElementChild && ro.observe(pg.firstElementChild));
-  }
   window.addEventListener('resize', ppMeasure);
-  ppShow(0);
-  ppMeasure();
+  SPREAD_MQ.addEventListener('change', ppBuild);
 }
 
 // ─── Init ─────────────────────────────────────────────────────────────────

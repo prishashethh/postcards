@@ -13,9 +13,9 @@
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {
-      --bg:           #f2e8ff;
+      --bg:           #fbfafd;
       --surface:      #ffffff;
-      --border:       #e7ddf7;
+      --border:       #ebe8f0;
       --text-primary: #2a2336;
       --text-muted:   #897fa3;
       --accent:       #8962d8;
@@ -56,7 +56,7 @@
 
     /* ── Map ── */
     .map-wrapper { position: relative; overflow: hidden; }
-    #map { width: 100%; height: 100%; background: #ebe4f7; }
+    #map { width: 100%; height: 100%; background: #f3f2f6; }
     .leaflet-control-attribution { font-size: 10px !important; background: rgba(255,255,255,0.7) !important; }
 
     /* ── Search ── */
@@ -193,7 +193,7 @@
     .login-screen {
       position: fixed; inset: 0; z-index: 3000;
       display: flex; align-items: center; justify-content: center;
-      background: linear-gradient(160deg, #f2e8ff 0%, #e3d3ff 100%);
+      background: #ffffff;
     }
     .login-card {
       background: var(--surface); border: 1px solid var(--border);
@@ -325,7 +325,7 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_L
 }).addTo(map);
 
 // Default style for land that hasn't been visited
-const LAND_STYLE = { fillColor:'#ffffff', fillOpacity:1, color:'#d9cff0', weight:0.6, opacity:1 };
+const LAND_STYLE = { fillColor:'#ffffff', fillOpacity:1, color:'#dcd8e3', weight:0.6, opacity:1 };
 
 // ─── State / province lines ───────────────────────────────────────────────
 // Natural Earth 50m: only covers large countries (US, Canada, Brazil, India…),
@@ -341,7 +341,7 @@ fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geo
   .then(data => {
     L.geoJSON(data, {
       pane: 'stateLines', interactive: false,
-      style: () => ({ color:'#e2d9f3', weight:0.5, opacity:1 }),
+      style: () => ({ color:'#e5e2ea', weight:0.5, opacity:1 }),
     }).addTo(map);
   })
   .catch(() => {}); // purely decorative — the map works without it
