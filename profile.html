@@ -283,6 +283,12 @@
       transition: transform var(--pp-turn);
     }
     .pp-book.open { transform: translateX(calc(var(--pp-w) / 2)); }
+    /* Until the data has loaded and ppBuild() has bound the faces into leaves,
+       the raw faces would show stacked down the page: keep the book and its
+       arrows hidden, then fade them in. */
+    .pp-book:not(.ready) > .pp-face { display: none; }
+    .pp-book, .pp-nav { transition: transform var(--pp-turn), opacity 0.3s ease; }
+    .pp-book:not(.ready), .pp-book:not(.ready) ~ .pp-nav { opacity: 0; }
     /* one soft shadow under the whole book. Pages carry none of their own,
        or they'd stack up into a dark haze. Widens to cover the open spread. */
     .pp-book::before {
@@ -1526,6 +1532,7 @@ function initPassportBook() {
     ppFaces.forEach(f => ppRO.observe(f));
   }
   ppBuild();
+  requestAnimationFrame(() => ppBookEl.classList.add('ready'));
   ppBookEl.addEventListener('click', e => { if (ppIndex === 0 && e.target.closest('.page.is-cover')) ppShow(1); });
   ppPrev && ppPrev.addEventListener('click', () => ppShow(ppIndex - 1));
   ppNext && ppNext.addEventListener('click', () => ppShow(ppIndex + 1));
