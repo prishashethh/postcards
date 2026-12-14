@@ -41,6 +41,12 @@ const userSchema = new mongoose.Schema({
   // ─── Social graph ───
   following: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // people I follow
   followers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // people who follow me
+  followRequests: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // people asking to follow me (private accounts)
+
+  // ─── Visibility ───
+  // Private: only followers I approve can see my profile and postcards.
+  // Public: any logged-in user can. New accounts start private.
+  isPrivate: { type: Boolean, default: true },
 
   createdAt: { type: Date, default: Date.now },
 });

@@ -226,6 +226,10 @@
     .result .meta .em { font-size: 0.76rem; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .result .viewlink:hover .nm { color: var(--accent); }
     .result .follow-btn { flex-shrink: 0; }
+    /* follow requests (private accounts) */
+    .requests { max-width: 560px; margin: -14px 0 34px; padding: 6px 18px; border: 1px solid var(--rule-soft); border-radius: 14px; background: #fff; }
+    .requests h2 { font-family: var(--font-display); font-size: 1.05rem; font-weight: 600; padding: 12px 2px 4px; }
+    .requests .req-actions { display: flex; gap: 8px; flex-shrink: 0; }
     .search-hint { color: var(--ink-soft); font-size: 0.85rem; text-align: center; padding: 22px 8px; }
 
     /* ── Lightbox ── */
@@ -280,6 +284,7 @@
       </button>
     </div>
 
+    <div class="requests" id="requests" style="display:none;"></div>
     <div class="deck" id="deck"></div>
     <div id="empty-state"></div>
   </div>
@@ -533,19 +538,24 @@ async function runSearch(q) {
   }
 }
 
+// state is 'follow', 'requested' (waiting on a private account) or 'following'
+function followBtnHtml(id, state) {
+  const cls = state === 'follow' ? 'btn btn-primary' : 'btn btn-light';
+  return `<button class="${cls} follow-btn" data-id="${escapeHtml(id)}" data-state="${state}">${state}</button>`;
+}
+
 function renderResult(u) {
   const avatar = (u.avatar || u.profilePic)
     ? `<img src="${escapeHtml(u.avatar || u.profilePic)}" alt="" />`
     : escapeHtml(initials(u.displayName));
-  const btn = u.isFollowing
-    ? `<button class="btn btn-light follow-btn" data-id="${escapeHtml(u.id)}" data-following="1">following</button>`
-    : `<button class="btn btn-primary follow-btn" data-id="${escapeHtml(u.id)}" data-following="0">follow</button>`;
+  const state = u.isFollowing ? 'following' : u.requested ? 'requested' : 'follow';
+  const btn = followBtnHtml(u.id, state);
   return `<div class="result">
     <a class="viewlink" href="profile.html?user=${encodeURIComponent(u.id)}">
       <span class="av">${avatar}</span>
       <span class="meta">
         <div class="nm">${escapeHtml(u.displayName || 'traveler')}</div>
-        <div class="em">${u.followersCount || 0} follower${u.followersCount === 1 ? '' : 's'}</div>
+        <div class="em">${u.isPrivate ? 'private · ' : ''}${u.followersCount || 0} follower${u.followersCount === 1 ? '' : 's'}</div>
       </span>
     </a>
     ${btn}
@@ -556,16 +566,19 @@ searchResults.addEventListener('click', async e => {
   const btn = e.target.closest('.follow-btn');
   if (!btn) return;
   const id = btn.dataset.id;
-  const following = btn.dataset.following === '1';
+  const state = btn.dataset.state;
   btn.disabled = true;
   try {
-    if (following) {
-      await apiFetch('/api/follow/' + id, { method: 'DELETE' });
-      btn.dataset.following = '0'; btn.textContent = 'follow'; btn.className = 'btn btn-primary follow-btn';
+    let next;
+    if (state === 'follow') {
+      const r = await apiFetch('/api/follow/' + id, { method: 'POST' });
+      next = r.following ? 'following' : 'requested';
     } else {
-      await apiFetch('/api/follow/' + id, { method: 'POST' });
-      btn.dataset.following = '1'; btn.textContent = 'following'; btn.className = 'btn btn-light follow-btn';
+      // unfollow, or cancel a pending request
+      await apiFetch('/api/follow/' + id, { method: 'DELETE' });
+      next = 'follow';
     }
+    btn.outerHTML = followBtnHtml(id, next);
     // Refresh the feed in the background so new follows show up.
     loadFeed().catch(() => {});
   } catch (err) {
@@ -580,8 +593,46 @@ document.getElementById('logout-btn').addEventListener('click', e => {
   window.location.href = API_BASE + '/auth/logout';
 });
 
+// ── Follow requests (people asking to follow your private account) ──
+const requestsEl = document.getElementById('requests');
+async function loadRequests() {
+  const people = await apiFetch('/api/follow-requests');
+  if (!people.length) { requestsEl.style.display = 'none'; requestsEl.innerHTML = ''; return; }
+  requestsEl.style.display = '';
+  requestsEl.innerHTML = `<h2>follow requests · ${people.length}</h2>` + people.map(u => {
+    const avatar = (u.avatar || u.profilePic)
+      ? `<img src="${escapeHtml(u.avatar || u.profilePic)}" alt="" />`
+      : escapeHtml(initials(u.displayName));
+    return `<div class="result">
+      <a class="viewlink" href="profile.html?user=${encodeURIComponent(u.id)}">
+        <span class="av">${avatar}</span>
+        <span class="meta"><div class="nm">${escapeHtml(u.displayName || 'traveler')}</div><div class="em">wants to follow you</div></span>
+      </a>
+      <div class="req-actions">
+        <button class="btn btn-primary" data-accept="${escapeHtml(u.id)}">accept</button>
+        <button class="btn" data-decline="${escapeHtml(u.id)}">decline</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+requestsEl.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-accept], [data-decline]');
+  if (!btn) return;
+  const accept = btn.hasAttribute('data-accept');
+  const id = accept ? btn.dataset.accept : btn.dataset.decline;
+  btn.closest('.req-actions').querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    await apiFetch('/api/follow-requests/' + encodeURIComponent(id) + (accept ? '/accept' : '/decline'), { method: 'POST' });
+    await loadRequests();
+  } catch (err) {
+    if (err.message !== 'unauthorized') alert('could not update the request — try again.');
+    btn.closest('.req-actions').querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+});
+
 // ── Init ──
 (async function init() {
+  loadRequests().catch(e => console.warn(e));
   try { await loadFeed(); }
   catch (e) { console.warn(e); }
 })();

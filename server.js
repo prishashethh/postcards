@@ -208,7 +208,27 @@ function sanitizeUser(u) {
     bucket: u.bucket,
     followersCount: (u.followers || []).length,
     followingCount: (u.following || []).length,
+    isPrivate: u.isPrivate !== false,
+    followRequestsCount: (u.followRequests || []).length,
     createdAt: u.createdAt,
+  };
+}
+
+// ─── Visibility ──────────────────────────────────────────────────────────
+// A profile and its pins are visible to its owner, to anyone (logged in) when
+// the account is public, and to approved followers when it's private.
+const idIn = (list, id) => (list || []).some((x) => x.toString() === String(id));
+function canView(viewer, target) {
+  if (!viewer || !target) return false;
+  if (viewer.id === target.id) return true;
+  if (target.isPrivate === false) return true;
+  return idIn(target.followers, viewer.id);
+}
+// The follow relationship from the viewer's side, for follow buttons.
+function followState(viewer, target) {
+  return {
+    isFollowing: idIn(target.followers, viewer.id),
+    requested: idIn(target.followRequests, viewer.id),
   };
 }
 
@@ -270,10 +290,25 @@ function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// What other people may see of a user's profile: no email, no Google id.
+// What other people may see of a user's profile: no email, no Google id,
+// and no pending-request count.
 function publicUser(u) {
-  const { email, googleId, ...rest } = sanitizeUser(u);
+  const { email, googleId, followRequestsCount, ...rest } = sanitizeUser(u);
   return rest;
+}
+// What someone who can't see a private profile gets: enough to recognise the
+// person and ask to follow them, nothing about their travels.
+function lockedUser(u) {
+  return {
+    id: u.id,
+    displayName: u.displayName,
+    avatar: u.avatar,
+    profilePic: u.profilePic,
+    isPrivate: true,
+    followersCount: (u.followers || []).length,
+    followingCount: (u.following || []).length,
+    locked: true,
+  };
 }
 
 // Minimal public info for list views (followers/following, search).
@@ -311,6 +346,7 @@ app.put(
     const update = {};
     if ('displayName' in b) update.displayName = str(b.displayName, 80);
     if ('bio' in b) update.bio = str(b.bio, 300);
+    if ('isPrivate' in b) update.isPrivate = b.isPrivate !== false;
     if ('avatar' in b) update.avatar = cleanImageUrl(b.avatar);
     if ('socials' in b) {
       const so = b.socials && typeof b.socials === 'object' ? b.socials : {};
@@ -335,6 +371,13 @@ app.put(
       }));
     }
     const oldAvatar = req.user.avatar;
+    // Going public: anyone waiting for approval is let in, since anyone can now see.
+    if (update.isPrivate === false && (req.user.followRequests || []).length) {
+      const pending = req.user.followRequests;
+      update.$addToSet = { followers: { $each: pending } };
+      update.followRequests = [];
+      await User.updateMany({ _id: { $in: pending } }, { $addToSet: { following: req.user._id } });
+    }
     const user = await User.findByIdAndUpdate(req.user.id, update, { new: true });
     res.json(sanitizeUser(user));
     if (oldAvatar && oldAvatar !== user.avatar) releasePhotos([oldAvatar]);
@@ -443,7 +486,6 @@ app.get(
     if (q.length < 2) return res.json([]);
     const rx = new RegExp(escapeRegex(q), 'i');
     const users = await User.find({ displayName: rx, _id: { $ne: req.user.id } }).limit(20);
-    const followingSet = new Set((req.user.following || []).map((id) => id.toString()));
     res.json(
       users.map((u) => ({
         id: u.id,
@@ -451,7 +493,8 @@ app.get(
         avatar: u.avatar,
         profilePic: u.profilePic,
         followersCount: (u.followers || []).length,
-        isFollowing: followingSet.has(u.id),
+        isPrivate: u.isPrivate !== false,
+        ...followState(req.user, u),
       }))
     );
   })
@@ -465,16 +508,20 @@ app.get(
     const u = await User.findById(req.params.id);
     if (!u) return res.status(404).json({ error: 'user not found' });
     const isSelf = u.id === req.user.id;
-    const isFollowing = (req.user.following || []).some((id) => id.toString() === u.id);
-    res.json({ ...(isSelf ? sanitizeUser(u) : publicUser(u)), isSelf, isFollowing });
+    const body = isSelf ? sanitizeUser(u) : canView(req.user, u) ? publicUser(u) : lockedUser(u);
+    res.json({ ...body, isSelf, ...followState(req.user, u) });
   })
 );
 
-// A user's pins (public — used to render their profile: top 5, stamps, year in review).
+// A user's pins (used to render their profile: top 5, stamps, year in review),
+// for anyone allowed to see that profile.
 app.get(
   '/api/users/:id/pins',
   ensureAuth,
   asyncH(async (req, res) => {
+    const target = await User.findById(req.params.id).select('isPrivate followers');
+    if (!target) return res.status(404).json({ error: 'user not found' });
+    if (!canView(req.user, target)) return res.status(403).json({ error: 'private account' });
     const pins = await Pin.find({ userId: req.params.id }).sort({ createdAt: 1 });
     res.json(pins);
   })
@@ -487,6 +534,10 @@ app.get(
   asyncH(async (req, res) => {
     const u = await User.findById(req.params.id).populate('followers', 'displayName avatar profilePic');
     if (!u) return res.status(404).json({ error: 'user not found' });
+    // followers are populated here, so compare ids rather than calling canView
+    const allowed = u.id === req.user.id || u.isPrivate === false ||
+      (u.followers || []).some((f) => (f._id || f).toString() === req.user.id);
+    if (!allowed) return res.status(403).json({ error: 'private account' });
     res.json((u.followers || []).map(publicMini));
   })
 );
@@ -498,6 +549,10 @@ app.get(
   asyncH(async (req, res) => {
     const u = await User.findById(req.params.id).populate('following', 'displayName avatar profilePic');
     if (!u) return res.status(404).json({ error: 'user not found' });
+    // followers are populated here, so compare ids rather than calling canView
+    const allowed = u.id === req.user.id || u.isPrivate === false ||
+      (u.followers || []).some((f) => (f._id || f).toString() === req.user.id);
+    if (!allowed) return res.status(403).json({ error: 'private account' });
     res.json((u.following || []).map(publicMini));
   })
 );
@@ -511,21 +566,79 @@ app.post(
     if (targetId === req.user.id) return res.status(400).json({ error: "can't follow yourself" });
     const target = await User.findById(targetId);
     if (!target) return res.status(404).json({ error: 'user not found' });
+    if (idIn(target.followers, req.user.id)) return res.json({ following: true, requested: false });
+    // Private accounts get a request to approve; public ones are followed right away.
+    if (target.isPrivate !== false) {
+      await User.updateOne({ _id: target._id }, { $addToSet: { followRequests: req.user._id } });
+      return res.json({ following: false, requested: true });
+    }
     await User.updateOne({ _id: req.user.id }, { $addToSet: { following: target._id } });
     await User.updateOne({ _id: target._id }, { $addToSet: { followers: req.user._id } });
-    res.json({ following: true });
+    res.json({ following: true, requested: false });
   })
 );
 
-// Unfollow a user.
+// Unfollow a user, or cancel a pending follow request.
 app.delete(
   '/api/follow/:id',
   ensureAuth,
   asyncH(async (req, res) => {
     const targetId = req.params.id;
     await User.updateOne({ _id: req.user.id }, { $pull: { following: targetId } });
-    await User.updateOne({ _id: targetId }, { $pull: { followers: req.user.id } });
-    res.json({ following: false });
+    await User.updateOne(
+      { _id: targetId },
+      { $pull: { followers: req.user.id, followRequests: req.user.id } }
+    );
+    res.json({ following: false, requested: false });
+  })
+);
+
+// ─── Follow requests (for private accounts) ──────────────────────────────
+// People waiting for me to approve them.
+app.get(
+  '/api/follow-requests',
+  ensureAuth,
+  asyncH(async (req, res) => {
+    const me = await User.findById(req.user.id).populate('followRequests', 'displayName avatar profilePic');
+    res.json((me.followRequests || []).map(publicMini));
+  })
+);
+
+app.post(
+  '/api/follow-requests/:id/accept',
+  ensureAuth,
+  asyncH(async (req, res) => {
+    const requesterId = req.params.id;
+    if (!idIn(req.user.followRequests, requesterId)) {
+      return res.status(404).json({ error: 'no such request' });
+    }
+    await User.updateOne(
+      { _id: req.user.id },
+      { $pull: { followRequests: requesterId }, $addToSet: { followers: requesterId } }
+    );
+    await User.updateOne({ _id: requesterId }, { $addToSet: { following: req.user._id } });
+    res.json({ accepted: true });
+  })
+);
+
+app.post(
+  '/api/follow-requests/:id/decline',
+  ensureAuth,
+  asyncH(async (req, res) => {
+    await User.updateOne({ _id: req.user.id }, { $pull: { followRequests: req.params.id } });
+    res.json({ declined: true });
+  })
+);
+
+// Remove someone from my followers (they lose access if I'm private).
+app.delete(
+  '/api/followers/:id',
+  ensureAuth,
+  asyncH(async (req, res) => {
+    const followerId = req.params.id;
+    await User.updateOne({ _id: req.user.id }, { $pull: { followers: followerId } });
+    await User.updateOne({ _id: followerId }, { $pull: { following: req.user.id } });
+    res.json({ removed: true });
   })
 );
 
