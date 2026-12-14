@@ -321,14 +321,23 @@ function publicMini(u) {
   };
 }
 
-// Keep each trip's postedAt authoritative on the server: preserve it for trips
-// that already existed (matched by client id), stamp "now" for brand-new trips.
+// Trip ids are made in the browser as trip_<milliseconds>_<random>, so they
+// carry the moment the trip was created: a fallback for trips saved before
+// postedAt existed.
+function tripIdTime(id) {
+  const m = /^trip_(\d{12,14})_/.exec(String(id || ''));
+  return m ? new Date(Number(m[1])) : null;
+}
+const postedTime = (t) => t.postedAt || tripIdTime(t.id);
+
+// Keep each trip's postedAt authoritative on the server: a trip that already
+// existed (matched by its client id) keeps its time, a brand-new trip is
+// stamped "now". Whatever the client sends is ignored.
 function stampTrips(incomingTrips, existingTrips = []) {
-  const prev = {};
-  (existingTrips || []).forEach((t) => { if (t.id) prev[t.id] = t.postedAt; });
+  const existing = new Map((existingTrips || []).map((t) => [t.id, t]));
   return (incomingTrips || []).map((t) => ({
     ...t,
-    postedAt: prev[t.id] || t.postedAt || new Date(),
+    postedAt: existing.has(t.id) ? postedTime(existing.get(t.id)) || undefined : new Date(),
   }));
 }
 
@@ -658,24 +667,25 @@ app.get(
     const authorMap = {};
     authors.forEach((a) => { authorMap[a.id] = a; });
 
-    const pins = await Pin.find({ userId: { $in: following } });
+    const pins = await Pin.find({ userId: { $in: following } }).lean();
     const entries = [];
     pins.forEach((p) => {
       const a = authorMap[p.userId.toString()];
       if (!a) return;
       (p.trips || []).forEach((t) => {
-        if (t.postedAt && new Date(t.postedAt) >= cutoff) {
+        const posted = postedTime(t);
+        if (posted && new Date(posted) >= cutoff) {
           entries.push({
             author: {
               id: a.id,
               name: a.displayName,
               avatar: a.avatar || a.profilePic || '',
             },
-            pinId: p.id,
+            pinId: p._id.toString(),
             city: p.name,
             country: p.country,
-            trip: t,
-            postedAt: t.postedAt,
+            trip: { ...t, postedAt: posted },
+            postedAt: posted,
           });
         }
       });

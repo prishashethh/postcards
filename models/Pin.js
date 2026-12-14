@@ -10,7 +10,10 @@ const tripSchema = new mongoose.Schema(
     restaurants: { type: String, default: '' },
     attractions: { type: String, default: '' },
     notes: { type: String, default: '' },
-    postedAt: { type: Date, default: Date.now }, // when the trip was added (drives the social feed)
+    // When the trip was added (drives the mailbox feed). Set by the server; no
+    // default, because a default is applied on every read to trips saved before
+    // this field existed, making them look freshly posted.
+    postedAt: { type: Date },
   },
   { _id: false }
 );

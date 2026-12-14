@@ -347,6 +347,7 @@ function tripLabel(trip) {
 }
 function timeAgo(d) {
   const diff = Date.now() - new Date(d).getTime();
+  if (!Number.isFinite(diff)) return 'a while ago';
   if (diff < 3600000) { const m = Math.max(1, Math.floor(diff / 60000)); return `${m} min${m > 1 ? 's' : ''} ago`; }
   if (diff < 86400000) { const h = Math.floor(diff / 3600000); return `${h} hour${h > 1 ? 's' : ''} ago`; }
   const days = Math.floor(diff / 86400000);
