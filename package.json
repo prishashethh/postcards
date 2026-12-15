@@ -10,7 +10,7 @@
     "dev": "node --watch server.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22 <25"
   },
   "dependencies": {
     "cloudinary": "^2.5.1",
