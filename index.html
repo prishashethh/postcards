@@ -576,19 +576,28 @@ async function fetchSuggestions(query) {
   } catch { closeSuggestions(); }
 }
 
+// Place names come from OpenStreetMap, which anyone can edit, so they only
+// ever go into the page as escaped text. Each suggestion's data is kept here
+// and looked up by index on click, never written into an onclick attribute.
+let suggestionData = [];
 function showSuggestions(results) {
   if (!results.length) { closeSuggestions(); return; }
-  suggestionsEl.innerHTML = results.slice(0,5).map(r => {
-    const parts = r.display_name.split(', ');
-    const city = parts[0];
-    const country = parts[parts.length-1];
-    return `<div class="suggestion-item" onclick="selectSuggestion(${r.lat},${r.lon},'${escapeAttr(city)}','${escapeAttr(country)}')">
-      <span class="sug-icon">📍</span><span>${escapeHtml(city)}</span>
-      <span class="sug-country">${escapeHtml(country)}</span>
-    </div>`;
-  }).join('');
+  suggestionData = results.slice(0,5).map(r => {
+    const parts = String(r.display_name || '').split(', ');
+    return { lat: parseFloat(r.lat), lon: parseFloat(r.lon), city: parts[0], country: parts[parts.length-1] };
+  }).filter(d => Number.isFinite(d.lat) && Number.isFinite(d.lon));
+  suggestionsEl.innerHTML = suggestionData.map((d, i) => `
+    <div class="suggestion-item" data-sug="${i}">
+      <span class="sug-icon">📍</span><span>${escapeHtml(d.city)}</span>
+      <span class="sug-country">${escapeHtml(d.country)}</span>
+    </div>`).join('');
   suggestionsEl.classList.add('open');
 }
+suggestionsEl.addEventListener('click', e => {
+  const item = e.target.closest('[data-sug]');
+  const d = item && suggestionData[+item.dataset.sug];
+  if (d) selectSuggestion(d.lat, d.lon, d.city, d.country);
+});
 
 function closeSuggestions() { suggestionsEl.classList.remove('open'); suggestionsEl.innerHTML = ''; }
 
@@ -680,7 +689,7 @@ function renderTripDropdown(pin) {
   }
   sel.style.display = '';
   sel.innerHTML = pin.trips.map(t =>
-    `<option value="${t.id}">${escapeHtml(tripLabel(t))}</option>`
+    `<option value="${escapeHtml(t.id)}">${escapeHtml(tripLabel(t))}</option>`
   ).join('');
 }
 
@@ -705,11 +714,11 @@ function renderTripBody(tripId) {
       <div class="date-range-row">
         <div class="date-field">
           <label>from</label>
-          <input type="date" id="trip-start" value="${trip.startDate || ''}" max="${trip.endDate || ''}" />
+          <input type="date" id="trip-start" value="${escapeHtml(trip.startDate || '')}" max="${escapeHtml(trip.endDate || '')}" />
         </div>
         <div class="date-field">
           <label>to</label>
-          <input type="date" id="trip-end" value="${trip.endDate || ''}" min="${trip.startDate || ''}" />
+          <input type="date" id="trip-end" value="${escapeHtml(trip.endDate || '')}" min="${escapeHtml(trip.startDate || '')}" />
         </div>
       </div>
     </div>
@@ -1116,7 +1125,6 @@ function showToast(msg) {
 function safeLinkUrl(u) { return /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : ''; }
 function safeImgUrl(u) { const s = String(u || '').trim(); return /^(https:\/\/|data:image\/(jpeg|png|webp|gif);)/i.test(s) ? s : ''; }
 function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-function escapeAttr(s) { return String(s).replace(/'/g,"\\'").replace(/"/g,'&quot;'); }
 </script>
 </body>
 </html>

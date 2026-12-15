@@ -8,11 +8,33 @@ const path = require('path');
 const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const cors = require('cors');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 
 const User = require('./models/User');
 const Pin = require('./models/Pin');
+
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// ─── Required settings ───────────────────────────────────────────────────
+// Refuse to start without them rather than run half-configured. In production
+// the session secret must also be long, since it signs every login cookie.
+const REQUIRED_ENV = [
+  'MONGODB_URI', 'SESSION_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
+  'CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET',
+];
+const missingEnv = REQUIRED_ENV.filter((k) => !process.env[k]);
+if (IS_PROD && !process.env.SERVER_URL) missingEnv.push('SERVER_URL');
+if (missingEnv.length) {
+  console.error('✗ missing settings:', missingEnv.join(', '));
+  process.exit(1);
+}
+if (IS_PROD && process.env.SESSION_SECRET.length < 32) {
+  console.error('✗ SESSION_SECRET must be at least 32 characters in production');
+  process.exit(1);
+}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -68,9 +90,63 @@ async function releasePhotos(urls) {
 const tripPhotos = (trips) => (trips || []).flatMap((t) => t.photos || []);
 
 // ─── Core middleware ─────────────────────────────────────────────────────
+// Security headers. The content security policy lists every outside source the
+// pages use; anything else (an injected script, a call to some other server)
+// is blocked by the browser. Inline scripts are allowed because the pages are
+// written with them, so escaping user data remains the main XSS defence.
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
+        scriptSrcAttr: ["'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://unpkg.com', 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+        imgSrc: [
+          "'self'", 'data:', 'blob:',
+          'https://res.cloudinary.com',        // trip photos and avatars
+          'https://*.googleusercontent.com',   // Google profile pictures
+          'https://server.arcgisonline.com',   // map tiles
+          'https://unpkg.com',                 // Leaflet's marker images
+        ],
+        connectSrc: [
+          "'self'",
+          'https://nominatim.openstreetmap.org', // place search
+          'https://raw.githubusercontent.com',   // country / state outlines
+        ],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],             // no embedding in other sites
+        upgradeInsecureRequests: IS_PROD ? [] : null,
+      },
+    },
+    // Cloudinary and Google images are cross-origin; don't block them.
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-site' },
+    // HTTPS-only for a year, once deployed (browsers ignore it on http://localhost).
+    strictTransportSecurity: IS_PROD ? { maxAge: 31536000 } : false,
+  })
+);
+
+// Rate limits per IP address: generous for normal use, tight enough to stop
+// someone hammering logins, uploads or user search.
+const limiter = (windowMinutes, max) =>
+  rateLimit({
+    windowMs: windowMinutes * 60 * 1000,
+    limit: max,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'too many requests, try again in a bit' },
+  });
+app.use('/auth', limiter(15, 40));
+app.use('/api/photos', limiter(60, 120));
+app.use('/api/users/search', limiter(15, 120));
+app.use('/api', limiter(15, 1500));
+
 // CORS is only needed when the pages come from another origin (Live Server in
 // development). It must allow credentials so the session cookie is sent on fetch().
-const IS_PROD = process.env.NODE_ENV === 'production';
 const CLIENT_ORIGIN = new URL(CLIENT_URL).origin;
 const SERVER_ORIGIN = new URL(SERVER_URL).origin;
 if (CLIENT_ORIGIN !== SERVER_ORIGIN) {
@@ -92,6 +168,7 @@ const CROSS_SITE =
 
 app.use(
   session({
+    name: 'postcards.sid',
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
@@ -140,6 +217,10 @@ passport.use(
       clientID: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
       callbackURL: `${SERVER_URL}/auth/google/callback`,
+      // A random value is stored in the session and checked when Google sends
+      // the user back, so a login can't be started from someone else's site
+      // (which could sign you into the attacker's account).
+      state: true,
     },
     async (accessToken, refreshToken, profile, done) => {
       try {
@@ -178,7 +259,7 @@ app.get('/auth/logout', (req, res) => {
   req.logout((err) => {
     if (err) return res.redirect(`${CLIENT_URL}/index.html`);
     req.session.destroy(() => {
-      res.clearCookie('connect.sid');
+      res.clearCookie('postcards.sid');
       res.redirect(`${CLIENT_URL}/index.html`);
     });
   });
@@ -387,7 +468,7 @@ app.put(
       update.followRequests = [];
       await User.updateMany({ _id: { $in: pending } }, { $addToSet: { following: req.user._id } });
     }
-    const user = await User.findByIdAndUpdate(req.user.id, update, { new: true });
+    const user = await User.findByIdAndUpdate(req.user.id, update, { returnDocument: 'after' });
     res.json(sanitizeUser(user));
     if (oldAvatar && oldAvatar !== user.avatar) releasePhotos([oldAvatar]);
   })
@@ -461,7 +542,9 @@ app.delete(
 // ─── Photo upload ────────────────────────────────────────────────────────
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 }, // 10 MB, one at a time
+  // images only (Cloudinary also rejects non-images, this just fails earlier)
+  fileFilter: (req, file, cb) => cb(null, /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(file.mimetype)),
 });
 
 app.post(
@@ -700,6 +783,9 @@ app.use((err, req, res, next) => {
   console.error(err);
   // Invalid ObjectId etc.
   if (err.name === 'CastError') return res.status(400).json({ error: 'bad id' });
+  if (err instanceof multer.MulterError) return res.status(400).json({ error: 'upload rejected' });
+  // OAuth failures (e.g. a bad or missing state value) go back to the login page
+  if (req.path.startsWith('/auth/')) return res.redirect(`${CLIENT_URL}/index.html?login=failed`);
   res.status(500).json({ error: 'server error' });
 });
 
