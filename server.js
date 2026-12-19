@@ -199,6 +199,9 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 PAGES.forEach((page) => {
   app.get('/' + page, (req, res) => res.sendFile(path.join(__dirname, page)));
 });
+// The site icon (favicon). Only the icons folder is exposed, read-only.
+app.use('/icons', express.static(path.join(__dirname, 'icons'), { maxAge: '7d', index: false }));
+app.get('/favicon.ico', (req, res) => res.sendFile(path.join(__dirname, 'icons', 'favicon.ico')));
 
 // ─── Passport / Google OAuth ─────────────────────────────────────────────
 passport.serializeUser((user, done) => done(null, user.id));
