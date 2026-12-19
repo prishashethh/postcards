@@ -85,12 +85,15 @@
     .suggestion-item .sug-country { margin-left: auto; font-size: 0.72rem; color: var(--text-muted); }
 
     /* ── Map controls ── */
-    .map-controls { position: absolute; bottom: 28px; right: 24px; z-index: 800; display: flex; flex-direction: column; gap: 6px; }
+    /* Zoom buttons sit in a row above the map key, bottom left, so the city
+       panel (which opens on the right) never covers them. */
+    .map-corner { position: absolute; bottom: 28px; left: 24px; z-index: 800; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .map-controls { display: flex; gap: 6px; }
     .map-controls button { width: 36px; height: 36px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 16px; cursor: pointer; box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: center; transition: all 0.15s; color: var(--text-primary); }
     .map-controls button:hover { border-color: var(--accent); color: var(--accent); }
 
     /* ── Legend ── */
-    .legend { position: absolute; bottom: 28px; left: 24px; z-index: 800; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; box-shadow: var(--shadow-sm); }
+    .legend { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; box-shadow: var(--shadow-sm); }
     .legend-title { font-size: 0.65rem; text-transform: lowercase; letter-spacing: 0.1em; color: var(--text-muted); margin-bottom: 8px; font-weight: 500; }
     .legend-row { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; color: var(--text-primary); margin-bottom: 5px; }
     .legend-swatch { width: 14px; height: 14px; border-radius: 3px; }
@@ -155,6 +158,12 @@
     .photos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
     .photo-thumb { aspect-ratio: 1; border-radius: 6px; overflow: hidden; position: relative; background: var(--bg); border: 1px solid var(--border); }
     .photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .photo-cover { position: absolute; top: 3px; left: 3px; background: rgba(0,0,0,0.55); color: white; border: none; border-radius: 50%; width: 18px; height: 18px; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.15s, transform 0.15s; }
+    .photo-cover svg { width: 11px; height: 11px; }
+    .photo-cover:hover { transform: scale(1.12); }
+    .photo-cover.is-cover { background: var(--accent); cursor: default; }
+    .photo-cover.is-cover:hover { transform: none; }
+    .photo-thumb.is-cover { border: 2px solid var(--accent); }
     .photo-remove { position: absolute; top: 3px; right: 3px; background: rgba(0,0,0,0.55); color: white; border: none; border-radius: 50%; width: 18px; height: 18px; font-size: 10px; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; }
     .photo-upload-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 9px; border: 1.5px dashed var(--border); border-radius: 8px; background: var(--bg); color: var(--text-muted); font-family: var(--font-body); font-size: 0.78rem; cursor: pointer; transition: all 0.15s; }
     .photo-upload-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-light); }
@@ -245,7 +254,8 @@
       /* full-width on a phone, and above the search bar, map key and zoom
          buttons (Leaflet's controls sit at z-index 1000) so nothing covers it */
       .city-panel { width: 100%; border-left: none; z-index: 1100; }
-      .legend { bottom: 14px; left: 12px; padding: 9px 12px; }
+      .map-corner { bottom: 14px; left: 12px; }
+      .legend { padding: 9px 12px; }
     }
   </style>
 </head>
@@ -299,16 +309,18 @@
       <div class="suggestions" id="suggestions"></div>
     </div>
 
+    <div class="map-corner">
+    <div class="map-controls">
+      <button id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+      <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+      <button id="reset-view" title="Show the whole world" aria-label="Show the whole world">⊙</button>
+    </div>
     <div class="legend">
       <div class="legend-title">map key</div>
       <div class="legend-row"><div class="legend-swatch" style="background:#8962d8;opacity:0.7;"></div><span>visited country</span></div>
       <div class="legend-row"><div class="legend-swatch" style="background:#8962d8;border-radius:50%;"></div><span>city pin</span></div>
     </div>
 
-    <div class="map-controls">
-      <button id="zoom-in">+</button>
-      <button id="zoom-out">−</button>
-      <button id="reset-view">⊙</button>
     </div>
 
     <!-- City Panel -->
@@ -816,8 +828,12 @@ function renderPhotosGrid(trip) {
   const grid = document.getElementById('photos-grid');
   if (!grid) return;
   grid.innerHTML = (trip.photos || []).map((src, i) => `
-    <div class="photo-thumb">
+    <div class="photo-thumb${i === 0 ? ' is-cover' : ''}">
       <img src="${escapeHtml(safeImgUrl(src))}" alt="photo ${i+1}" />
+      <button class="photo-cover${i === 0 ? ' is-cover' : ''}" onclick="setCoverPhoto(${i})"
+        title="${i === 0 ? 'Cover photo' : 'Make this the cover'}" aria-label="${i === 0 ? 'Cover photo' : 'Make this the cover'}">
+        <svg viewBox="0 0 24 24" fill="${i === 0 ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>
+      </button>
       <button class="photo-remove" onclick="removePhoto(${i})" title="Remove">✕</button>
     </div>`).join('');
 }
@@ -954,6 +970,20 @@ function compressToBlob(file, maxDim = 1400, quality = 0.75) {
     reader.onerror = () => resolve(file);
     reader.readAsDataURL(file);
   });
+}
+
+// The cover of a postcard is its first photo, so starring a photo moves it
+// to the front. Every page that shows a postcard already uses photos[0].
+async function setCoverPhoto(index) {
+  if (!state.activeKey || !state.activeTripId || index === 0) return;
+  const pin = state.pins[state.activeKey];
+  const trip = pin.trips.find(t => t.id === state.activeTripId);
+  if (!trip || !trip.photos || !trip.photos[index]) return;
+  const [photo] = trip.photos.splice(index, 1);
+  trip.photos.unshift(photo);
+  renderPhotosGrid(trip);
+  showToast('cover photo set');
+  await persistPin(state.activeKey);
 }
 
 async function removePhoto(index) {
