@@ -64,6 +64,8 @@
     /* two postcards per row, like cards laid out on a table */
     .deck { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 40px; }
     @media (max-width: 820px) { .deck { grid-template-columns: 1fr; gap: 36px; } }
+    /* postcards never get giant on big screens: capped, centered in their column */
+    .deck > .postcard { width: 100%; max-width: 480px; justify-self: center; }
 
     /* ── Postcard (flip card) ── */
     .postcard {
@@ -168,6 +170,11 @@
     }
     .pc-actions button:hover { background: rgba(137,98,216,0.2); border-color: var(--accent); }
 
+    /* a long message scrolls: fade its last line so it's clear there's more */
+    .pc-back-left.more {
+      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+              mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+    }
     /* center divider (double rule like a real postcard) */
     .pc-divider {
       width: 1px; align-self: stretch; margin: 6px 0;
@@ -243,7 +250,7 @@
 
     /* ── Lightbox ── */
     .lightbox {
-      position: fixed; inset: 0; z-index: 200;
+      position: fixed; inset: 0; z-index: 2000;
       background: rgba(20,17,14,0.92);
       display: none; align-items: center; justify-content: center;
       opacity: 0; transition: opacity 0.2s ease;
@@ -259,9 +266,10 @@
       position: absolute; top: 50%; transform: translateY(-50%);
       width: 52px; height: 52px; border-radius: 50%;
       background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.25);
-      font-size: 1.6rem; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      font-size: 1.6rem; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center;
       transition: background 0.15s;
     }
+    .lb-btn svg { width: 22px; height: 22px; }
     .lb-btn:hover { background: rgba(255,255,255,0.25); }
     .lb-prev { left: 28px; }
     .lb-next { right: 28px; }
@@ -282,13 +290,17 @@
     @media (max-width: 640px) {
       /* Phones: a portrait postcard (4:5). Too narrow for the two-column back,
          so the message stacks above the address; the taller card gives it room
-         (and suits photos taken on a phone). If a message is very long, the
-         back scrolls inside the card. */
-      .pc-face { aspect-ratio: 4 / 5; padding: 12px; }
-      .pc-back-inner { grid-template-columns: 1fr; grid-template-rows: 1fr auto; height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+         (and suits photos taken on a phone). */
+      .pc-face { padding: 12px; }
+      /* the front keeps its 4:5 shape; the back grows to fit what's written
+         on it (the front stretches to match), up to a limit. Past that only
+         the message scrolls; the address and buttons stay at the bottom. */
+      .pc-front { aspect-ratio: 4 / 5; align-self: stretch; width: 100%; }
+      .pc-back { aspect-ratio: auto; display: flex; flex-direction: column; max-height: 132vw; }
+      .pc-back-inner { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; height: auto; }
       .pc-divider { display: none; }
-      /* never shrink below their text (that's what made the lines overlap) */
-      .pc-back-left, .pc-back-right { min-height: auto; overflow: visible; }
+      .pc-back-left { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+      .pc-back-right { min-height: auto; overflow: visible; }
       .pc-back-left { padding: 8px 12px 14px; gap: 12px; }
       .pc-back-left > .pc-section:first-child { padding-right: 56px; }  /* clear the stamp */
       .pc-back-right { padding: 14px 12px 6px; border-top: 1px dashed var(--rule); }
@@ -296,7 +308,13 @@
       .pc-stamp .letter { font-size: 1.4rem; }
       .pc-section .val { font-size: 1.02rem; }
       .pc-front-loc { padding: 0 16px 16px; }
-      .lb-prev { left: 8px; } .lb-next { right: 8px; }
+      /* photo viewer: bigger photo, arrows under it either side of the counter */
+      .lb-img-wrap, .lb-img-wrap img { max-width: 94vw; max-height: 68vh; }
+      .lb-btn { top: auto; bottom: calc(20px + env(safe-area-inset-bottom)); transform: none; width: 46px; height: 46px; }
+      .lb-prev { left: calc(50% - 118px); } .lb-next { right: calc(50% - 118px); }
+      .lb-counter { bottom: calc(28px + env(safe-area-inset-bottom)); }
+      .lb-close { top: 16px; right: 16px; }
+      .lb-caption { top: 26px; left: 20px; right: 76px; }
     }
 
     ::-webkit-scrollbar { width: 8px; }
@@ -346,9 +364,9 @@
   <!-- Lightbox -->
   <div class="lightbox" id="lightbox">
     <button class="lb-close" id="lb-close" aria-label="Close">✕</button>
-    <button class="lb-btn lb-prev" id="lb-prev" aria-label="Previous">‹</button>
+    <button class="lb-btn lb-prev" id="lb-prev" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div class="lb-img-wrap"><img id="lb-img" src="" alt="" /></div>
-    <button class="lb-btn lb-next" id="lb-next" aria-label="Next">›</button>
+    <button class="lb-btn lb-next" id="lb-next" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
     <div class="lb-caption" id="lb-caption"></div>
     <div class="lb-counter" id="lb-counter"></div>
   </div>
@@ -445,7 +463,18 @@ function render() {
   }
   emptyEl.innerHTML = '';
   deck.innerHTML = entries.map((e, i) => renderCard(e, i)).join('');
+  requestAnimationFrame(markAllMore);
 }
+
+// When a long message scrolls inside its card, fade the last line as a hint
+// (phones hide scrollbars), and drop the fade once you reach the end.
+function markMore(el) { el.classList.toggle('more', el.scrollHeight - el.scrollTop - el.clientHeight > 4); }
+function markAllMore() { document.querySelectorAll('.pc-back-left').forEach(markMore); }
+document.addEventListener('scroll', e => {
+  if (e.target.classList && e.target.classList.contains('pc-back-left')) markMore(e.target);
+}, true);
+window.addEventListener('resize', markAllMore);
+if (document.fonts) document.fonts.ready.then(markAllMore);
 
 function renderCard(entry, idx) {
   const { city, country, trip } = entry;
@@ -583,6 +612,15 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeLightbox();
   else if (e.key === 'ArrowLeft') lbStep(-1);
   else if (e.key === 'ArrowRight') lbStep(1);
+});
+// Phones: swipe left or right to move between photos
+let lbTouchX = null;
+lightbox.addEventListener('touchstart', e => { lbTouchX = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+lightbox.addEventListener('touchend', e => {
+  if (lbTouchX === null || lbPhotos.length <= 1) return;
+  const dx = e.changedTouches[0].clientX - lbTouchX;
+  lbTouchX = null;
+  if (Math.abs(dx) > 40) lbStep(dx < 0 ? 1 : -1);
 });
 
 // ── Add photos (uploads straight from the postcards page) ──
