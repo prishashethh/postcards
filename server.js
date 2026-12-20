@@ -45,8 +45,12 @@ const SERVER_URL = process.env.SERVER_URL || `http://localhost:${PORT}`;
 const CLIENT_URL = process.env.CLIENT_URL || SERVER_URL;
 
 // ─── Database ────────────────────────────────────────────────────────────
-mongoose
-  .connect(process.env.MONGODB_URI)
+// One connection pool per server instance, shared by the app and the login
+// sessions. On Vercel each instance is reused for many requests, and several
+// can run at once, so the pool is kept small to stay well under Atlas's
+// free-tier connection limit.
+const dbReady = mongoose.connect(process.env.MONGODB_URI, { maxPoolSize: 10 });
+dbReady
   .then(() => console.log('✓ MongoDB connected'))
   .catch((err) => {
     console.error('✗ MongoDB connection error:', err.message);
@@ -60,7 +64,8 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-// Free up Cloudinary storage when photos stop being used. Called with the
+// Free up Cloudinary storage when photos stop being used. Routes await this
+// before replying: on Vercel, work left running after the reply may never finish. Called with the
 // URLs that just left a user's own data (removed from a trip, a deleted pin,
 // a replaced avatar). A photo is deleted only if it's in this app's folder on
 // our Cloudinary account and nothing in the database still points at it, so
@@ -173,7 +178,7 @@ app.use(
     resave: false,
     saveUninitialized: false,
     store: MongoStore.create({
-      mongoUrl: process.env.MONGODB_URI,
+      clientPromise: dbReady.then((m) => m.connection.getClient()),
       collectionName: 'sessions',
       ttl: SESSION_TTL_SECONDS,
       touchAfter: 24 * 60 * 60, // rewrite an unchanged session at most once a day
@@ -194,10 +199,17 @@ app.use(passport.session());
 // Serve the pages from this server so the app is one site (no third-party
 // cookies, no cross-origin setup). Only these files are served: never the
 // project folder itself, which holds server code and .env.
-const PAGES = ['index.html', 'postcards.html', 'profile.html', 'social.html'];
-app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
-PAGES.forEach((page) => {
-  app.get('/' + page, (req, res) => res.sendFile(path.join(__dirname, page)));
+// Each path is written out in full (not built in a loop) so Vercel's bundler
+// can see these files and include them with the server.
+const PAGE_FILES = {
+  '/': path.join(__dirname, 'index.html'),
+  '/index.html': path.join(__dirname, 'index.html'),
+  '/postcards.html': path.join(__dirname, 'postcards.html'),
+  '/profile.html': path.join(__dirname, 'profile.html'),
+  '/social.html': path.join(__dirname, 'social.html'),
+};
+Object.entries(PAGE_FILES).forEach(([route, file]) => {
+  app.get(route, (req, res) => res.sendFile(file));
 });
 // The site icon (favicon). Only the icons folder is exposed, read-only.
 app.use('/icons', express.static(path.join(__dirname, 'icons'), { maxAge: '7d', index: false }));
@@ -472,8 +484,8 @@ app.put(
       await User.updateMany({ _id: { $in: pending } }, { $addToSet: { following: req.user._id } });
     }
     const user = await User.findByIdAndUpdate(req.user.id, update, { returnDocument: 'after' });
+    if (oldAvatar && oldAvatar !== user.avatar) await releasePhotos([oldAvatar]);
     res.json(sanitizeUser(user));
-    if (oldAvatar && oldAvatar !== user.avatar) releasePhotos([oldAvatar]);
   })
 );
 
@@ -522,9 +534,9 @@ app.put(
     if (trips !== undefined) pin.trips = stampTrips(cleanList(trips, 100, cleanTrip), pin.trips);
 
     await pin.save();
-    res.json(pin);
     const kept = new Set(tripPhotos(pin.trips));
-    releasePhotos(before.filter((u) => !kept.has(u)));
+    await releasePhotos(before.filter((u) => !kept.has(u)));
+    res.json(pin);
   })
 );
 
@@ -537,15 +549,15 @@ app.delete(
       userId: req.user.id,
     });
     if (!removed) return res.status(404).json({ error: 'pin not found' });
+    await releasePhotos(tripPhotos(removed.trips));
     res.status(204).end();
-    releasePhotos(tripPhotos(removed.trips));
   })
 );
 
 // ─── Photo upload ────────────────────────────────────────────────────────
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 1 }, // 10 MB, one at a time
+  limits: { fileSize: 4 * 1024 * 1024, files: 1 }, // 4 MB, one at a time (Vercel caps requests at 4.5 MB)
   // images only (Cloudinary also rejects non-images, this just fails earlier)
   fileFilter: (req, file, cb) => cb(null, /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(file.mimetype)),
 });
@@ -792,4 +804,9 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'server error' });
 });
 
-app.listen(PORT, () => console.log(`✓ API running on ${SERVER_URL}`));
+// Run directly (`node server.js`, as on Render and locally): start listening.
+// On Vercel the app is imported instead, and Vercel handles the requests.
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`✓ API running on ${SERVER_URL}`));
+}
+module.exports = app;
