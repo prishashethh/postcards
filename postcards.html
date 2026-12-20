@@ -280,12 +280,22 @@
     .lb-caption { position: absolute; top: 28px; left: 28px; color: #f3efe6; font-family: var(--font-display); font-size: 1rem; }
 
     @media (max-width: 640px) {
-      /* too narrow for two columns: stack the back and let it scroll inside the card */
-      .pc-back-inner { grid-template-columns: 1fr; height: 100%; overflow-y: auto; }
+      /* Phones: a portrait postcard (4:5). Too narrow for the two-column back,
+         so the message stacks above the address; the taller card gives it room
+         (and suits photos taken on a phone). If a message is very long, the
+         back scrolls inside the card. */
+      .pc-face { aspect-ratio: 4 / 5; padding: 12px; }
+      .pc-back-inner { grid-template-columns: 1fr; grid-template-rows: 1fr auto; height: 100%; overflow-y: auto; overscroll-behavior: contain; }
       .pc-divider { display: none; }
-      .pc-back-left { padding: 14px; overflow: visible; }
-      .pc-back-right { padding: 18px 14px 14px; border-top: 1px dashed var(--rule); }
-      .pc-front-loc { padding: 0 16px 14px; }
+      /* never shrink below their text (that's what made the lines overlap) */
+      .pc-back-left, .pc-back-right { min-height: auto; overflow: visible; }
+      .pc-back-left { padding: 8px 12px 14px; gap: 12px; }
+      .pc-back-left > .pc-section:first-child { padding-right: 56px; }  /* clear the stamp */
+      .pc-back-right { padding: 14px 12px 6px; border-top: 1px dashed var(--rule); }
+      .pc-stamp { width: 46px; height: 56px; top: 10px; right: 10px; }
+      .pc-stamp .letter { font-size: 1.4rem; }
+      .pc-section .val { font-size: 1.02rem; }
+      .pc-front-loc { padding: 0 16px 16px; }
       .lb-prev { left: 8px; } .lb-next { right: 8px; }
     }
 
